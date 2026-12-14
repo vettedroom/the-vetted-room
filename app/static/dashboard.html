@@ -1,0 +1,3221 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<title>Vetted Room · Members' Lounge</title>
+
+<!-- Diagnostic build: global error capture; any uncaught exception or promise rejection is surfaced immediately -->
+<script>
+  window.onerror = function(msg) { console.error("[Vetted Room] Uncaught error", msg); };
+  window.onunhandledrejection = function(e) { console.error("[Vetted Room] Unhandled rejection", e.reason); };
+</script>
+
+<script src="/static/vendor/vr-i18n.js"></script>
+<!-- Door-pass QR renderer: self-contained, no CDN (page is COEP-isolated) -->
+<script src="/static/vendor/vr-qr.js"></script>
+<!-- VRQR_INLINE_FALLBACK: embedded renderer so the door-pass QR always works
+     even when /static/vendor/vr-qr.js is missing, cached stale, or blocked. -->
+<script>
+if (!window.VRQR) {
+/*!
+ * vr-qr.js — minimal, dependency-free QR Code renderer (byte mode).
+ *
+ * Scope is deliberately small: versions 1-6 (21x21 ... 41x41), all four EC
+ * levels, ISO/IEC 18004 byte-mode segments. That covers short URLs such as a
+ * door-pass verification link (up to ~130 bytes at EC level L) with no need
+ * for version information blocks, Kanji mode, or structured append.
+ *
+ * Exposes:
+ *   VRQR.matrix(text, opts)  -> { version, ec, mask, size, data: Uint8Array }
+ *   VRQR.svg(text, opts)     -> string  (inline SVG markup)
+ *   VRQR.attach(el, text, opts)
+ *
+ * opts: { ec: "L"|"M"|"Q"|"H", quiet: 4, dark: "#0b0b0d", light: "#ffffff",
+ *         label: "QR code", margin: 0 }
+ *
+ * Throws Error("qr_payload_too_long") when the text does not fit version 6.
+ * Encoding rules follow ISO/IEC 18004; mask selection uses the four penalty
+ * rules defined there.
+ */
+(function (global) {
+  "use strict";
+
+  /* ------------------------------------------------------------------ *
+   * Per-version block layout
+   * [ecCodewordsPerBlock, group1Blocks, group1DataCodewords,
+   *  group2Blocks, group2DataCodewords]
+   * Total codewords per version: 26, 44, 70, 100, 134, 172.
+   * ------------------------------------------------------------------ */
+  var BLOCKS = {
+    L: [
+      [7, 1, 19, 0, 0],
+      [10, 1, 34, 0, 0],
+      [15, 1, 55, 0, 0],
+      [20, 1, 80, 0, 0],
+      [26, 1, 108, 0, 0],
+      [18, 2, 68, 0, 0]
+    ],
+    M: [
+      [10, 1, 16, 0, 0],
+      [16, 1, 28, 0, 0],
+      [26, 1, 44, 0, 0],
+      [18, 2, 32, 0, 0],
+      [24, 2, 43, 0, 0],
+      [16, 4, 27, 0, 0]
+    ],
+    Q: [
+      [13, 1, 13, 0, 0],
+      [22, 1, 22, 0, 0],
+      [18, 2, 17, 0, 0],
+      [26, 2, 24, 0, 0],
+      [18, 2, 15, 2, 16],
+      [24, 4, 19, 0, 0]
+    ],
+    H: [
+      [17, 1, 9, 0, 0],
+      [28, 1, 16, 0, 0],
+      [22, 2, 13, 0, 0],
+      [16, 4, 9, 0, 0],
+      [22, 2, 11, 2, 12],
+      [28, 4, 15, 0, 0]
+    ]
+  };
+
+  // Alignment pattern centre coordinates, indexed by version - 1.
+  var ALIGN = [
+    [],
+    [6, 18],
+    [6, 22],
+    [6, 26],
+    [6, 30],
+    [6, 34]
+  ];
+
+  // Format-information EC indicator: L=1, M=0, Q=3, H=2 (ISO/IEC 18004 8.9).
+  var EC_BITS = { L: 1, M: 0, Q: 3, H: 2 };
+  var MAX_VERSION = 6;
+
+  /* ------------------------------------------------------------------ *
+   * GF(256) arithmetic, primitive polynomial x^8 + x^4 + x^3 + x^2 + 1
+   * ------------------------------------------------------------------ */
+  var EXP = new Uint8Array(512);
+  var LOG = new Uint8Array(256);
+  (function initGalois() {
+    var x = 1;
+    for (var i = 0; i < 255; i++) {
+      EXP[i] = x;
+      LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11d;
+    }
+    for (var j = 255; j < 512; j++) EXP[j] = EXP[j - 255];
+  })();
+
+  function gfMul(a, b) {
+    if (a === 0 || b === 0) return 0;
+    return EXP[LOG[a] + LOG[b]];
+  }
+
+  /** Reed-Solomon generator polynomial of the given degree. */
+  function rsGenerator(degree) {
+    var poly = new Uint8Array(degree);
+    poly[degree - 1] = 1;
+    var root = 1;
+    for (var i = 0; i < degree; i++) {
+      for (var j = 0; j < degree; j++) {
+        poly[j] = gfMul(poly[j], root);
+        if (j + 1 < degree) poly[j] ^= poly[j + 1];
+      }
+      root = gfMul(root, 0x02);
+    }
+    return poly;
+  }
+
+  /** Remainder of data * x^degree divided by the generator polynomial. */
+  function rsRemainder(data, degree) {
+    var gen = rsGenerator(degree);
+    var out = new Uint8Array(degree);
+    for (var i = 0; i < data.length; i++) {
+      var factor = data[i] ^ out[0];
+      out.copyWithin(0, 1);
+      out[degree - 1] = 0;
+      for (var j = 0; j < degree; j++) {
+        out[j] ^= gfMul(gen[j], factor);
+      }
+    }
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Bit buffer
+   * ------------------------------------------------------------------ */
+  function BitBuffer() {
+    this.bytes = [];
+    this.length = 0;
+  }
+  BitBuffer.prototype.append = function (value, bits) {
+    for (var i = bits - 1; i >= 0; i--) {
+      this.appendBit(((value >>> i) & 1) === 1);
+    }
+  };
+  BitBuffer.prototype.appendBit = function (bit) {
+    var index = this.length >> 3;
+    if (this.bytes.length <= index) this.bytes.push(0);
+    if (bit) this.bytes[index] |= 0x80 >>> (this.length & 7);
+    this.length++;
+  };
+
+  /* ------------------------------------------------------------------ *
+   * Encoding
+   * ------------------------------------------------------------------ */
+  function utf8Bytes(text) {
+    if (global.TextEncoder) return Array.from(new global.TextEncoder().encode(text));
+    // Fallback for ancient engines: encodeURIComponent round-trip.
+    var encoded = unescape(encodeURIComponent(text));
+    var out = [];
+    for (var i = 0; i < encoded.length; i++) out.push(encoded.charCodeAt(i));
+    return out;
+  }
+
+  function headerBits(version) {
+    // Byte mode: 4-bit mode indicator + character count (8 bits for v1-9).
+    return 4 + (version < 10 ? 8 : 16);
+  }
+
+  function dataCodewords(version, ec) {
+    var spec = BLOCKS[ec][version - 1];
+    return spec[1] * spec[2] + spec[3] * spec[4];
+  }
+
+  function pickVersion(byteLength, ec) {
+    for (var v = 1; v <= MAX_VERSION; v++) {
+      var capacityBits = dataCodewords(v, ec) * 8;
+      if (headerBits(v) + byteLength * 8 <= capacityBits) return v;
+    }
+    throw new Error("qr_payload_too_long");
+  }
+
+  function buildCodewords(bytes, version, ec) {
+    var spec = BLOCKS[ec][version - 1];
+    var ecPerBlock = spec[0];
+    var totalData = dataCodewords(version, ec);
+
+    var buffer = new BitBuffer();
+    buffer.append(0x4, 4);                 // byte mode
+    buffer.append(bytes.length, version < 10 ? 8 : 16);
+    for (var i = 0; i < bytes.length; i++) buffer.append(bytes[i], 8);
+
+    // Terminator, then pad to a whole codeword.
+    var capacityBits = totalData * 8;
+    var terminator = Math.min(4, capacityBits - buffer.length);
+    buffer.append(0, terminator);
+    buffer.append(0, (8 - (buffer.length & 7)) & 7);
+
+    // Pad bytes 0xEC / 0x11 until the data capacity is full.
+    var padBytes = [0xec, 0x11];
+    for (var p = 0; buffer.length < capacityBits; p++) buffer.append(padBytes[p & 1], 8);
+
+    var data = buffer.bytes;
+
+    // Split into blocks.
+    var blocks = [];
+    var offset = 0;
+    for (var b = 0; b < spec[1]; b++) {
+      blocks.push(data.slice(offset, offset + spec[2]));
+      offset += spec[2];
+    }
+    for (var b2 = 0; b2 < spec[3]; b2++) {
+      blocks.push(data.slice(offset, offset + spec[4]));
+      offset += spec[4];
+    }
+
+    var eccBlocks = blocks.map(function (block) {
+      return Array.from(rsRemainder(Uint8Array.from(block), ecPerBlock));
+    });
+
+    // Interleave data codewords, then EC codewords.
+    var result = [];
+    var maxData = Math.max.apply(null, blocks.map(function (blk) { return blk.length; }));
+    for (var k = 0; k < maxData; k++) {
+      for (var bi = 0; bi < blocks.length; bi++) {
+        if (k < blocks[bi].length) result.push(blocks[bi][k]);
+      }
+    }
+    for (var e = 0; e < ecPerBlock; e++) {
+      for (var ei = 0; ei < eccBlocks.length; ei++) result.push(eccBlocks[ei][e]);
+    }
+    return result;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Matrix construction
+   * ------------------------------------------------------------------ */
+  function Matrix(version) {
+    this.version = version;
+    this.size = version * 4 + 17;
+    this.modules = new Uint8Array(this.size * this.size);
+    this.reserved = new Uint8Array(this.size * this.size);
+  }
+  Matrix.prototype.set = function (x, y, dark, reserve) {
+    this.modules[y * this.size + x] = dark ? 1 : 0;
+    if (reserve) this.reserved[y * this.size + x] = 1;
+  };
+  Matrix.prototype.get = function (x, y) {
+    return this.modules[y * this.size + x] === 1;
+  };
+  Matrix.prototype.isReserved = function (x, y) {
+    return this.reserved[y * this.size + x] === 1;
+  };
+
+  function drawFinder(m, cx, cy) {
+    for (var dy = -4; dy <= 4; dy++) {
+      for (var dx = -4; dx <= 4; dx++) {
+        var dist = Math.max(Math.abs(dx), Math.abs(dy));
+        var x = cx + dx;
+        var y = cy + dy;
+        if (x < 0 || y < 0 || x >= m.size || y >= m.size) continue;
+        m.set(x, y, dist !== 2 && dist !== 4, true);
+      }
+    }
+  }
+
+  function drawAlignment(m, cx, cy) {
+    for (var dy = -2; dy <= 2; dy++) {
+      for (var dx = -2; dx <= 2; dx++) {
+        var dist = Math.max(Math.abs(dx), Math.abs(dy));
+        m.set(cx + dx, cy + dy, dist !== 1, true);
+      }
+    }
+  }
+
+  function drawFunctionPatterns(m) {
+    var size = m.size;
+
+    // Timing patterns first; the finder patterns overwrite their ends.
+    for (var i = 0; i < size; i++) {
+      m.set(6, i, i % 2 === 0, true);
+      m.set(i, 6, i % 2 === 0, true);
+    }
+
+    drawFinder(m, 3, 3);
+    drawFinder(m, size - 4, 3);
+    drawFinder(m, 3, size - 4);
+
+    var pos = ALIGN[m.version - 1];
+    for (var a = 0; a < pos.length; a++) {
+      for (var b = 0; b < pos.length; b++) {
+        var last = pos.length - 1;
+        if ((a === 0 && b === 0) || (a === 0 && b === last) || (a === last && b === 0)) continue;
+        drawAlignment(m, pos[b], pos[a]);
+      }
+    }
+
+    drawFormatBits(m, 0);   // placeholder, rewritten once the mask is chosen
+    m.set(8, size - 8, true, true); // always-dark module
+  }
+
+  function formatBitsValue(ec, mask) {
+    var data = (EC_BITS[ec] << 3) | mask;
+    var rem = data;
+    for (var i = 0; i < 10; i++) {
+      rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+    }
+    return ((data << 10) | rem) ^ 0x5412;
+  }
+
+  function drawFormatBits(m, mask) {
+    var ec = arguments[2] || m.__ec || "M";
+    var bits = formatBitsValue(ec, mask);
+    var size = m.size;
+
+    function bit(i) { return ((bits >>> i) & 1) === 1; }
+
+    for (var i = 0; i <= 5; i++) m.set(8, i, bit(i), true);
+    m.set(8, 7, bit(6), true);
+    m.set(8, 8, bit(7), true);
+    m.set(7, 8, bit(8), true);
+    for (var j = 9; j < 15; j++) m.set(14 - j, 8, bit(j), true);
+
+    for (var k = 0; k < 8; k++) m.set(size - 1 - k, 8, bit(k), true);
+    for (var n = 8; n < 15; n++) m.set(8, size - 15 + n, bit(n), true);
+    m.set(8, size - 8, true, true);
+  }
+
+  function drawCodewords(m, codewords) {
+    var size = m.size;
+    var i = 0;
+    var totalBits = codewords.length * 8;
+    for (var right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (var vert = 0; vert < size; vert++) {
+        for (var j = 0; j < 2; j++) {
+          var x = right - j;
+          var upward = ((right + 1) & 2) === 0;
+          var y = upward ? size - 1 - vert : vert;
+          if (m.isReserved(x, y) || i >= totalBits) continue;
+          var byte = codewords[i >> 3];
+          m.set(x, y, ((byte >>> (7 - (i & 7))) & 1) === 1, false);
+          i++;
+        }
+      }
+    }
+  }
+
+  function maskBit(mask, x, y) {
+    switch (mask) {
+      case 0: return (x + y) % 2 === 0;
+      case 1: return y % 2 === 0;
+      case 2: return x % 3 === 0;
+      case 3: return (x + y) % 3 === 0;
+      case 4: return (Math.floor(y / 2) + Math.floor(x / 3)) % 2 === 0;
+      case 5: return ((x * y) % 2) + ((x * y) % 3) === 0;
+      case 6: return (((x * y) % 2) + ((x * y) % 3)) % 2 === 0;
+      case 7: return (((x + y) % 2) + ((x * y) % 3)) % 2 === 0;
+      default: return false;
+    }
+  }
+
+  function applyMask(m, mask) {
+    for (var y = 0; y < m.size; y++) {
+      for (var x = 0; x < m.size; x++) {
+        if (!m.isReserved(x, y) && maskBit(mask, x, y)) {
+          var idx = y * m.size + x;
+          m.modules[idx] ^= 1;
+        }
+      }
+    }
+  }
+
+  /* -------------------------- penalty rules -------------------------- */
+  function penalty(m) {
+    var size = m.size;
+    var score = 0;
+
+    // Rule 1: runs of five or more same-coloured modules in a line.
+    for (var y = 0; y < size; y++) {
+      var runColor = m.get(0, y);
+      var runLength = 1;
+      for (var x = 1; x < size; x++) {
+        if (m.get(x, y) === runColor) {
+          runLength++;
+          if (runLength === 5) score += 3;
+          else if (runLength > 5) score++;
+        } else {
+          runColor = m.get(x, y);
+          runLength = 1;
+        }
+      }
+    }
+    for (var x2 = 0; x2 < size; x2++) {
+      var color = m.get(x2, 0);
+      var length = 1;
+      for (var y2 = 1; y2 < size; y2++) {
+        if (m.get(x2, y2) === color) {
+          length++;
+          if (length === 5) score += 3;
+          else if (length > 5) score++;
+        } else {
+          color = m.get(x2, y2);
+          length = 1;
+        }
+      }
+    }
+
+    // Rule 2: 2x2 blocks of one colour.
+    for (var by = 0; by < size - 1; by++) {
+      for (var bx = 0; bx < size - 1; bx++) {
+        var c = m.get(bx, by);
+        if (c === m.get(bx + 1, by) && c === m.get(bx, by + 1) && c === m.get(bx + 1, by + 1)) {
+          score += 3;
+        }
+      }
+    }
+
+    // Rule 3: finder-like 1:1:3:1:1 patterns with a light margin of 4.
+    var p1 = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+    var p2 = [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1];
+    function matches(getter, start, pattern) {
+      for (var i = 0; i < pattern.length; i++) {
+        if (getter(start + i) !== (pattern[i] === 1)) return false;
+      }
+      return true;
+    }
+    for (var ry = 0; ry < size; ry++) {
+      for (var rx = 0; rx <= size - 11; rx++) {
+        (function (row) {
+          var get = function (i) { return m.get(i, row); };
+          if (matches(get, rx, p1) || matches(get, rx, p2)) score += 40;
+        })(ry);
+      }
+    }
+    for (var cx = 0; cx < size; cx++) {
+      for (var cy = 0; cy <= size - 11; cy++) {
+        (function (col) {
+          var get = function (i) { return m.get(col, i); };
+          if (matches(get, cy, p1) || matches(get, cy, p2)) score += 40;
+        })(cx);
+      }
+    }
+
+    // Rule 4: deviation from a 50% dark ratio, in 5% steps.
+    var dark = 0;
+    for (var i2 = 0; i2 < m.modules.length; i2++) dark += m.modules[i2];
+    var percent = (dark * 100) / (size * size);
+    score += Math.floor(Math.abs(percent - 50) / 5) * 10;
+    return score;
+  }
+
+  function cloneMatrix(m) {
+    var copy = new Matrix(m.version);
+    copy.modules.set(m.modules);
+    copy.reserved.set(m.reserved);
+    copy.__ec = m.__ec;
+    return copy;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Public API
+   * ------------------------------------------------------------------ */
+  function encode(text, opts) {
+    opts = opts || {};
+    var ec = String(opts.ec || "M").toUpperCase();
+    if (!BLOCKS[ec]) throw new Error("qr_bad_ec_level");
+
+    var bytes = utf8Bytes(String(text));
+    var version = opts.version ? Number(opts.version) : pickVersion(bytes.length, ec);
+    if (!(version >= 1 && version <= MAX_VERSION)) throw new Error("qr_bad_version");
+    if (headerBits(version) + bytes.length * 8 > dataCodewords(version, ec) * 8) {
+      throw new Error("qr_payload_too_long");
+    }
+    var codewords = buildCodewords(bytes, version, ec);
+
+    var base = new Matrix(version);
+    base.__ec = ec;
+    drawFunctionPatterns(base);
+    drawCodewords(base, codewords);
+
+    var forcedMask = (opts.mask === undefined || opts.mask === null) ? null : Number(opts.mask);
+    var best = null;
+    for (var mask = 0; mask < 8; mask++) {
+      if (forcedMask !== null && mask !== forcedMask) continue;
+      var candidate = cloneMatrix(base);
+      applyMask(candidate, mask);
+      drawFormatBits(candidate, mask);
+      var score = penalty(candidate);
+      if (best === null || score < best.score) best = { score: score, matrix: candidate, mask: mask };
+    }
+
+    return {
+      version: version,
+      ec: ec,
+      mask: best.mask,
+      size: base.size,
+      data: best.matrix.modules
+    };
+  }
+
+  function svg(text, opts) {
+    opts = opts || {};
+    var qr = encode(text, opts);
+    var quiet = opts.quiet === undefined ? 4 : opts.quiet;
+    var dark = opts.dark || "#0b0b0d";
+    var light = opts.light || "#ffffff";
+    var total = qr.size + quiet * 2;
+    var label = opts.label || "QR code";
+
+    var path = [];
+    for (var y = 0; y < qr.size; y++) {
+      for (var x = 0; x < qr.size; x++) {
+        if (qr.data[y * qr.size + x]) path.push("M" + (x + quiet) + " " + (y + quiet) + "h1v1h-1z");
+      }
+    }
+
+    // Explicit width/height: with only a viewBox, mobile WebKit can compute a
+    // zero-size box for an SVG injected via innerHTML inside a flex child.
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 ' + total + " " + total +
+      '" shape-rendering="crispEdges" role="img" aria-label="' + escapeAttr(label) + '"' +
+      ' data-qr-version="' + qr.version + '" data-qr-ec="' + qr.ec + '">' +
+      '<rect width="' + total + '" height="' + total + '" fill="' + escapeAttr(light) + '"/>' +
+      '<path d="' + path.join("") + '" fill="' + escapeAttr(dark) + '"/>' +
+      "</svg>";
+  }
+
+  function escapeAttr(value) {
+    return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  }
+
+  function attach(node, text, opts) {
+    if (!node) return null;
+    node.innerHTML = svg(text, opts);
+    return node.firstChild;
+  }
+
+  global.VRQR = { encode: encode, matrix: encode, svg: svg, attach: attach };
+})(typeof window !== "undefined" ? window : this);
+
+}
+</script>
+
+<!-- Tailwind and Primus algorithm assets are hosted locally; under COEP require-corp, CDN scripts without CORP headers cannot load -->
+<script src="/static/vendor/tailwind.3.4.17.js"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          champagne: { 300: "#f3dfb4", 400: "#d9b87f", 500: "#c19b5e", 600: "#9c7742" }
+        },
+        fontFamily: {
+          sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+          display: ["Playfair Display", "Georgia", "serif"]
+        }
+      }
+    }
+  };
+</script>
+
+<style>
+  /* ===== Shell skeleton: native CSS fallback, independent of Tailwind's flex / h-[100dvh] / hidden =====
+     Some mobile WebViews lack dvh support; using 100dvh alone breaks the entire height rule and collapses the shell. */
+  html, body { height: 100%; }
+  body { height: 100vh; height: 100dvh; background: #09090b; overscroll-behavior: none; }
+  /* Dashboard has a fixed bottom tab bar. The floating "Cookie settings"
+     link overlaps it on Android/HarmonyOS WebViews that ignore env()/calc(),
+     so hide it here. Consent withdrawal stays available on the public pages
+     (index, pricing, privacy, terms, ...) that also load the consent script. */
+  [data-vr-consent-open] { display: none !important; }
+  #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  #gate { display: flex; align-items: center; justify-content: center; padding: 0 1.5rem; }
+  #panels { position: relative; flex: 1 1 0%; min-height: 0; overflow: hidden; }
+  #tabbar { display: flex; flex: 0 0 auto; }
+  #bioModal, #primusGuide { position: fixed; inset: 0; z-index: 60; align-items: center; justify-content: center; padding: 1rem; }
+  /* ID selectors outrank Tailwind's .hidden, so force display:none explicitly */
+  #app.hidden, #gate.hidden { display: none !important; }
+  #bioModal:not(.open), #primusGuide:not(.open) { display: none !important; }
+  .primus-steps { counter-reset: step; }
+  .primus-steps li { position: relative; padding-left: 2rem; }
+  .primus-steps li::before {
+    counter-increment: step; content: counter(step);
+    position: absolute; left: 0; top: .05rem; width: 1.3rem; height: 1.3rem;
+    border-radius: 9999px; border: 1px solid rgba(217,184,127,.45);
+    color: #d9b87f; font-size: .68rem; display: flex; align-items: center; justify-content: center;
+  }
+
+  .aurora {
+    background:
+      radial-gradient(58% 46% at 50% -6%, rgba(193,155,94,.16), transparent 72%),
+      radial-gradient(38% 32% at 86% 26%, rgba(255,255,255,.05), transparent 70%),
+      radial-gradient(42% 34% at 8% 62%, rgba(217,184,127,.05), transparent 70%);
+  }
+  .grain {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+  }
+  .glass {
+    background: rgba(255,255,255,.045);
+    border: 1px solid rgba(255,255,255,.10);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+  .interactive { transition: transform .35s cubic-bezier(.2,.7,.3,1), border-color .35s ease, box-shadow .35s ease, background .35s ease; }
+  .interactive:hover {
+    transform: translateY(-4px);
+    border-color: rgba(217,184,127,.55);
+    box-shadow: 0 12px 34px rgba(0,0,0,.42), 0 0 26px rgba(193,155,94,.18);
+  }
+  .interactive:active { transform: translateY(-1px); }
+
+  .metal-btn {
+    position: relative; overflow: hidden;
+    display: inline-flex; align-items: center; justify-content: center; gap: .55rem;
+    border-radius: 9999px; padding: .8rem 1.5rem;
+    font-weight: 600; letter-spacing: .03em; color: #17150f;
+    border: 1px solid rgba(243,223,180,.6);
+    background: linear-gradient(112deg, #a67c3d 0%, #e8d2a4 26%, #c8a45f 46%, #f0dcb0 60%, #a67c3d 100%);
+    background-size: 220% 100%;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 6px 22px rgba(193,155,94,.18);
+    transition: all .35s ease;
+  }
+  .metal-btn:hover:not(:disabled) {
+    background-position: 100% 0;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 0 30px rgba(217,184,127,.5);
+    transform: translateY(-2px);
+  }
+  .metal-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+  .ghost-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+    border-radius: 9999px; padding: .7rem 1.3rem; font-weight: 500; color: #d4d4d8;
+    border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.035);
+    transition: all .35s ease;
+  }
+  .ghost-btn:hover:not(:disabled) {
+    color: #f3dfb4; border-color: rgba(217,184,127,.5);
+    background: rgba(217,184,127,.08); box-shadow: 0 0 20px rgba(193,155,94,.16);
+    transform: translateY(-2px);
+  }
+  .ghost-btn:disabled { opacity: .4; cursor: not-allowed; }
+  .approve-btn {
+    border-radius: 9999px; padding: .4rem .85rem; font-size: .78rem; font-weight: 600;
+    color: #17150f; background: linear-gradient(120deg, #c8a45f, #f0dcb0);
+    transition: all .3s ease;
+  }
+  .approve-btn:hover:not(:disabled) { box-shadow: 0 0 20px rgba(217,184,127,.45); transform: translateY(-2px); }
+  .close-btn {
+    border-radius: 9999px; padding: .4rem .85rem; font-size: .78rem; font-weight: 500;
+    color: #d4d4d8; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.04);
+    transition: all .3s ease;
+  }
+  .close-btn:hover:not(:disabled) { color: #f3dfb4; border-color: rgba(217,184,127,.5); transform: translateY(-2px); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+  /* Generated avatar frame: Tier A9 sheen */
+  .avatar-frame {
+    position: relative; flex: none; border-radius: 18%; padding: 2px; overflow: hidden;
+    border: 1px solid rgba(217,184,127,.45);
+    background: linear-gradient(135deg, rgba(243,223,180,.18), rgba(156,119,66,.06));
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 6px 18px rgba(0,0,0,.35);
+  }
+  .avatar-frame > svg { display: block; width: 100%; height: 100%; border-radius: calc(18% - 2px); position: relative; z-index: 1; }
+  .avatar-frame--a9 { border-color: rgba(243,223,180,.85); }
+  .avatar-frame--a9::before {
+    content: ""; position: absolute; inset: -70%; z-index: 0;
+    background: conic-gradient(from 0deg, transparent 0deg, transparent 250deg, rgba(243,223,180,.75) 300deg, transparent 345deg);
+    animation: frameFlow 6s linear infinite;
+  }
+  @keyframes frameFlow { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .avatar-frame--a9::before { animation: none; } }
+
+  /* Top-tier family crest: radial black-and-gold relief */
+  .badge-metal { filter: drop-shadow(0 2px 3px rgba(0,0,0,.6)) drop-shadow(0 0 8px rgba(193,155,94,.3)); }
+  /* Tier A9: layered obsidian shield with flowing gold, a stronger glow that outranks Tier A8 */
+  .badge-metal.badge-a9 { filter: drop-shadow(0 2px 4px rgba(0,0,0,.8)) drop-shadow(0 0 10px rgba(255,230,173,.45)); }
+
+  /* Bottom tabs: absolutely positioned panels with opacity/transform transitions */
+  .panel {
+    position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    /* Reserve room so the last card (Door Pass) scrolls fully clear of the
+       bottom tab bar and the fixed Cookie settings link on notched devices. */
+    padding: 1.1rem 1rem calc(5.5rem + env(safe-area-inset-bottom));
+    opacity: 0; transform: translateY(8px); visibility: hidden; pointer-events: none;
+    transition: opacity .28s ease, transform .28s ease, visibility 0s linear .28s;
+  }
+  .panel.active {
+    opacity: 1; transform: none; visibility: visible; pointer-events: auto;
+    transition: opacity .28s ease, transform .28s ease, visibility 0s;
+  }
+  .tabbtn { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: .35rem; padding: .75rem 0 calc(.6rem + env(safe-area-inset-bottom)); color: #71717a; transition: color .25s ease; }
+  .tabbtn.active { color: #f3dfb4; }
+  .tabbtn .ind { position: absolute; top: 0; left: 50%; transform: translateX(-50%) scaleX(0); width: 2.2rem; height: 2px; background: linear-gradient(90deg, transparent, #c19b5e, transparent); transition: transform .28s ease; }
+  .tabbtn.active .ind { transform: translateX(-50%) scaleX(1); }
+  .tabdot { position: absolute; top: .65rem; right: calc(50% - 1.5rem); width: 8px; height: 8px; border-radius: 9999px; background: #d9b87f; box-shadow: 0 0 10px rgba(217,184,127,.85); display: none; }
+  .tabdot.on { display: block; }
+
+  .filter-btn { border-radius: 9999px; padding: .4rem .9rem; font-size: .78rem; color: #a1a1aa; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.03); transition: all .25s; }
+  .filter-btn.active { color: #17150f; font-weight: 600; border-color: rgba(243,223,180,.6); background: linear-gradient(120deg, #c8a45f, #f0dcb0); }
+  .field-input { width: 100%; border-radius: .9rem; border: 1px solid rgba(255,255,255,.14); background: rgba(9,9,11,.6); padding: .7rem 1rem; color: #e4e4e7; font-size: .88rem; }
+  .field-input:focus { outline: none; border-color: rgba(217,184,127,.6); box-shadow: 0 0 0 3px rgba(193,155,94,.12); }
+  .field-input::placeholder { color: #52525b; }
+  textarea.field-input { resize: none; line-height: 1.6; }
+
+  /* Click-to-edit bio row */
+  .bio-row { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; cursor: pointer; border-bottom: 1px dashed rgba(217,184,127,.32); padding-bottom: 2px; transition: border-color .25s; }
+  .bio-row:hover { border-color: rgba(243,223,180,.75); }
+  .bio-row svg { width: 13px; height: 13px; color: #9c7742; flex: none; }
+  .bio-row span#meBio { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .notice { border: 1px solid rgba(217,184,127,.38); background: linear-gradient(100deg, rgba(193,155,94,.12), rgba(193,155,94,.04)); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  .status-card { display: none; margin-top: 1rem; border-radius: 1rem; padding: .95rem 1.15rem; font-size: .88rem; }
+  .status-card.show { display: flex; align-items: flex-start; gap: .7rem; }
+  .status-card.ok { border: 1px solid rgba(217,184,127,.34); background: rgba(193,155,94,.09); color: #e8dcc2; }
+  .status-card.bad { border: 1px solid rgba(251,113,133,.28); background: rgba(251,113,133,.06); color: #f4c9cf; }
+  .status-card .ico { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+  .status-card.ok .ico { color: #d9b87f; }
+  .status-card.bad .ico { color: #fb7185; }
+  .gate { border: 1px solid rgba(217,184,127,.3); background: rgba(193,155,94,.07); }
+  .spinner { display: none; width: 1rem; height: 1rem; flex: none; border-radius: 9999px; border: 2px solid rgba(243,223,180,.25); border-top-color: #f3dfb4; animation: spin .8s linear infinite; }
+  .spinner.on { display: inline-block; }
+  .spinner-dark { border-color: rgba(23,21,15,.25); border-top-color: #17150f; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .skeleton { opacity: .5; animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100%{opacity:.35} 50%{opacity:.7} }
+
+  /* ===== V3.0 Messages: full-screen page sliding up from the bottom ===== */
+  .chat-page {
+    position: fixed; inset: 0; z-index: 50;
+    height: 100vh; height: 100dvh;
+    background-color: #09090b;
+    display: flex; flex-direction: column;
+    transform: translateY(100%); visibility: hidden;
+    transition: transform .34s cubic-bezier(.22,.7,.3,1), visibility 0s linear .34s;
+  }
+  .chat-page.open { transform: translateY(0); visibility: visible; transition: transform .34s cubic-bezier(.22,.7,.3,1), visibility 0s; }
+  .chat-head { flex: none; display: flex; align-items: center; gap: .85rem; padding: calc(.85rem + env(safe-area-inset-top)) 1rem .85rem; border-bottom: 1px solid rgba(255,255,255,.08); background: rgba(11,11,13,.9); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  .chat-back { display: inline-flex; align-items: center; gap: .25rem; flex: none; color: #d9b87f; background: none; border: 0; padding: .35rem .35rem .35rem 0; font-size: .9rem; cursor: pointer; }
+  .chat-back svg { width: 20px; height: 20px; }
+  /* Key: the scroll container and every message row span the full width, with only 12px side padding, so bubbles can hug the edges */
+  .chat-msgs { box-sizing: border-box; width: 100%; flex: 1 1 0%; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: .9rem 12px 1.4rem; }
+  .msg-row { box-sizing: border-box; display: flex; width: 100%; align-items: flex-start; gap: .5rem; margin-bottom: .95rem; justify-content: flex-start; }
+  .msg-row.mine { justify-content: flex-end; }
+  .msg-row .avatar-frame { border-radius: 16%; }
+  /* Messages avatar: a vertical block [avatar + tier crest], like a physical ID; the crest sits quietly beneath the avatar, with no hover or glow */
+  .chat-avatar-wrap { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .chat-badge { line-height: 0; }
+  .chat-badge svg { display: block; }
+  .msg-bubble { box-sizing: border-box; max-width: 78%; padding: .62rem .85rem; border-radius: 1.05rem; border-top-left-radius: .35rem; font-size: 13px; line-height: 1.6; word-break: break-word; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); color: #e4e4e7; }
+  .msg-row.mine .msg-bubble { background: linear-gradient(120deg, #a67c3d, #d9b87f); border-color: rgba(243,223,180,.35); color: #17150f; border-top-left-radius: 1.05rem; border-top-right-radius: .35rem; }
+  .msg-meta { font-size: 10px; color: #71717a; margin-top: .25rem; }
+  .msg-row.mine .msg-meta { text-align: right; color: rgba(23,21,15,.6); }
+  .chat-foot { flex: none; border-top: 1px solid rgba(255,255,255,.08); padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom)); background: rgba(11,11,13,.95); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  .chat-compose { display: flex; align-items: stretch; gap: .55rem; }
+  .chat-compose .field-input { flex: 1 1 0%; min-width: 0; }
+  /* Send button: slim inner glow with a paper-plane SVG, matched to the input height instead of a gold orb */
+  .chat-send {
+    flex: none; width: 44px; border-radius: .9rem; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #f3dfb4; border: 1px solid rgba(243,223,180,.42);
+    background: linear-gradient(135deg, rgba(193,155,94,.22), rgba(193,155,94,.05));
+    box-shadow: inset 0 0 12px rgba(243,223,180,.14), inset 0 1px 0 rgba(255,255,255,.12);
+    transition: all .25s ease;
+  }
+  .chat-send svg { width: 19px; height: 19px; transform: translateX(-1px); }
+  .chat-send:hover:not(:disabled) {
+    color: #fff4d6; border-color: rgba(243,223,180,.88);
+    box-shadow: inset 0 0 18px rgba(243,223,180,.32), 0 0 16px rgba(217,184,127,.32);
+    transform: translateY(-1px);
+  }
+  .chat-send:disabled { opacity: .45; cursor: not-allowed; }
+
+  ::selection { background: rgba(193,155,94,.35); color: #fff; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 8px; }
+</style>
+  <script src="/static/vendor/vr-cookie-consent.js" defer></script>
+</head>
+
+<body class="relative h-[100dvh] overflow-hidden font-sans text-zinc-300 antialiased">
+  <div class="pointer-events-none fixed inset-0 aurora"></div>
+  <div class="pointer-events-none fixed inset-0 grain opacity-60"></div>
+
+  <!-- Signed-out gate -->
+  <div id="gate" class="relative z-10 mx-auto hidden h-full max-w-lg items-center px-6">
+    <div class="glass gate w-full rounded-2xl p-8 text-center">
+      <div class="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-xl border border-champagne-500/40 bg-champagne-500/10 text-champagne-300">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-6 w-6"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a4 4 0 1 0-8 0M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg>
+      </div>
+      <h1 class="font-display text-2xl font-semibold text-white">Members' Lounge</h1>
+      <p class="mt-3 text-sm leading-relaxed text-zinc-400" id="gateIntro">Member Center requires an active session. Please authenticate via Passkey, or generate a new identity from the registration page.</p>
+      <div class="mt-7 flex flex-wrap justify-center gap-3">
+        <a href="/register" class="metal-btn">Register / Authenticate</a>
+        <button id="retryGate" type="button" class="ghost-btn">
+          <span id="gateSpinner" class="spinner"></span>Retry Session
+        </button>
+      </div>
+      <div id="gateStatus" class="status-card"></div>
+    </div>
+  </div>
+
+  <!-- App shell -->
+  <div id="app" class="relative z-10 hidden h-[100dvh] flex-col">
+
+    <header class="relative z-20 flex-none border-b border-white/[0.07]">
+      <div class="mx-auto flex max-w-2xl items-center justify-between px-5 py-4">
+        <div class="flex items-center gap-3">
+          <span class="flex h-9 w-9 items-center justify-center rounded-xl border border-champagne-500/40 bg-champagne-500/10 font-display text-lg font-semibold text-champagne-300">V</span>
+          <div>
+            <p class="text-sm font-semibold uppercase tracking-[0.24em] text-zinc-200">Vetted Room</p>
+            <p class="text-[10px] uppercase tracking-[0.2em] text-champagne-500/80">Private Member</p>
+          </div>
+        </div>
+        <span id="headerTier" class="mono text-xs tracking-wider text-champagne-400">—</span>
+      </div>
+    </header>
+
+    <div id="panels" class="relative min-h-0 flex-1 overflow-hidden">
+
+      <!-- Tab 1: Profile -->
+      <section data-panel="me" class="panel active">
+        <div class="mx-auto max-w-2xl">
+          <div class="glass interactive rounded-2xl p-6 sm:p-8">
+            <div class="flex items-center gap-5">
+              <div id="meAvatar"></div>
+              <div class="min-w-0 flex-1">
+                <p class="text-[11px] uppercase tracking-[0.22em] text-champagne-500">Identity</p>
+                <p id="meEmail" class="mt-1 truncate text-lg font-medium text-zinc-100">—</p>
+                <div id="meBioRow" class="bio-row mt-1" role="button" tabindex="0" title="Click to edit bio">
+                  <span id="meBio" class="text-xs text-zinc-500">Add a bio · Click to edit</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4 11.5-11.5Z"/></svg>
+                </div>
+              </div>
+            </div>
+
+            <!-- Founding Member is a PAYMENT honour, deliberately rendered as a
+                 rounded gold chip and NOT as the A8/A9 shield badge. It is shown
+                 only when GET /api/v1/me reports a paid order. A paid-but-
+                 unverified user still reads "Unverified" in the identity card. -->
+            <div id="foundingBadge" style="display:none;margin-top:22px;padding-top:18px;border-top:1px solid rgba(240,215,160,.18);">
+              <div style="display:inline-flex;align-items:center;gap:10px;padding:9px 16px;border-radius:9999px;background:linear-gradient(112deg,rgba(166,124,61,.2),rgba(240,220,176,.14));border:1px solid rgba(232,210,164,.45);">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 2.5l2.7 6.1 6.6.6-5 4.3 1.5 6.5-5.8-3.4-5.8 3.4 1.5-6.5-5-4.3 6.6-.6z" fill="#e8d2a4" stroke="#a67c3d" stroke-width=".6"/></svg>
+                <span style="font-size:11px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:#f0dcb0;">Founding Member</span>
+              </div>
+              <p style="margin:8px 0 0;font-size:10.5px;line-height:1.6;color:#71717a;">Payment status only — not a verification credential. Tier credentials are issued after identity verification.</p>
+              <p id="foundingNextStep" style="margin:12px 0 0;padding:10px 14px;border-radius:10px;background:rgba(217,184,127,.07);border:1px solid rgba(217,184,127,.22);font-size:12px;line-height:1.6;color:#f0dcb0;">Step 2: Verify your asset tier to unlock the black-gold A8 card.</p>
+            </div>
+
+            <!-- Genesis Trust Node is a governance honour, never a tier and
+                 never a payment flag. It is shown only when /me reports the
+                 server-side is_genesis_node value. -->
+            <div id="genesisBadge" style="display:none;margin-top:22px;padding-top:18px;border-top:1px solid rgba(240,215,160,.18);">
+              <div style="display:inline-flex;align-items:center;gap:10px;padding:9px 16px;border-radius:12px;background:linear-gradient(112deg,#070605,#1c1710 52%,#070605);border:1px solid rgba(232,210,164,.55);box-shadow:0 0 14px rgba(200,164,95,.18);">
+                <span id="genesisBadgeIcon"></span>
+                <span style="font-size:11px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:#f3dfb4;">Genesis Trust Node</span>
+              </div>
+              <p style="margin:8px 0 0;font-size:10.5px;line-height:1.6;color:#71717a;">Operations-granted governance honour — not a verification credential and not an asset tier.</p>
+            </div>
+
+            <div class="mt-7 grid grid-cols-2 gap-3">
+              <div class="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
+                <p class="mb-2 text-[11px] tracking-wider text-zinc-500">Membership Tier</p>
+                <div id="meTierBox" class="flex items-center gap-2 text-champagne-300">—</div>
+              </div>
+              <div class="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
+                <p class="mb-2 text-[11px] tracking-wider text-zinc-500">ES256 Fingerprint</p>
+                <p id="meFingerprint" class="mono break-all text-xs leading-relaxed text-zinc-300">—</p>
+              </div>
+            </div>
+
+            <button id="btnIssue" type="button" class="metal-btn mt-6 w-full">
+              <span id="issueSpinner" class="spinner spinner-dark"></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
+              <span id="btnIssueLabel">Verify Tier</span>
+            </button>
+            <p id="primusHint" class="mt-2 text-center text-[11px] leading-relaxed text-zinc-600">
+              Verified by PrimusLabs zkTLS. Please authorize account login in the popup.
+            </p>
+            <button id="btnMockIssue" type="button" class="ghost-btn mt-2 w-full !py-2 !text-[11px]">
+              Skip live verification, generate Demo Credential
+            </button>
+            <p id="mockIssueNote" class="mt-1 text-center text-[10px] leading-relaxed text-zinc-600">
+              Demo Mode: Instantly issues an A8 credential, bypassing live zkTLS verification.
+            </p>
+            <button id="btnIssueRetry" type="button" class="ghost-btn mt-3 w-full" style="display:none;">Retry verification</button>
+            <div id="issueResult" class="status-card"></div>
+          </div>
+
+          <div class="glass mt-6 flex items-center justify-center gap-2 rounded-xl border border-champagne-500/30 bg-champagne-500/[0.06] px-4 py-3 text-center text-[11px] font-medium leading-relaxed tracking-wide text-champagne-300">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-4 w-4 flex-none" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3 4.5 6v5.5c0 4.6 3.1 8.3 7.5 9.5 4.4-1.2 7.5-4.9 7.5-9.5V6L12 3z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9.5 12.2l1.8 1.8 3.4-3.6"/></svg>
+            <span>Your keys remain on your device. We verify your tier, never your balance.</span>
+          </div>
+
+          <!-- Door Pass: offline verification QR (scan -> /verify?c=<credential id>) -->
+          <div id="doorPass" class="glass mt-6 hidden rounded-2xl p-6">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <p class="text-[11px] uppercase tracking-[0.22em] text-champagne-500">Door Pass</p>
+                <h3 class="mt-1 font-display text-lg font-semibold text-white">Present at the door</h3>
+              </div>
+              <button id="btnDoorPassHide" type="button" class="ghost-btn !px-3 !py-1.5 !text-[11px]">Hide</button>
+            </div>
+            <div class="mt-5 flex flex-col items-center gap-5 sm:flex-row sm:items-center">
+              <div id="doorPassQr" class="h-40 w-40 flex-none overflow-hidden rounded-xl bg-white p-2" aria-live="polite"></div>
+              <div class="min-w-0 flex-1 text-center sm:text-left">
+                <p class="text-sm leading-relaxed text-zinc-300">A steward scans this to open the independent verification page. No sign-in required.</p>
+                <p id="doorPassTier" class="mt-3 font-display text-base font-semibold text-champagne-300">—</p>
+                <p id="doorPassId" class="mono mt-1 break-all text-[10px] leading-relaxed text-zinc-500">—</p>
+                <button id="btnDoorPassCopy" type="button" class="ghost-btn mt-3 !px-3 !py-1.5 !text-[11px]">Copy link</button>
+              </div>
+            </div>
+            <p id="doorPassStatus" class="mt-3 text-center text-[11px] leading-relaxed text-zinc-600 sm:text-left"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Member Directory (compact two-column) -->
+      <section data-panel="roster" class="panel">
+        <div class="mx-auto max-w-2xl">
+          <div class="mb-3 flex items-center justify-between gap-3">
+            <div>
+              <p class="text-[11px] uppercase tracking-[0.22em] text-champagne-500">Directory</p>
+              <h2 class="mt-1 font-display text-xl font-semibold text-white">Member Directory</h2>
+            </div>
+            <button id="btnRefresh" type="button" class="ghost-btn !px-4 !py-2 !text-xs">
+              <span id="refreshSpinner" class="spinner"></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M20 11a8 8 0 1 0-.6 4M20 5v6h-6"/></svg>
+              Refresh
+            </button>
+          </div>
+
+          <input id="rosterSearch" type="search" class="field-input" placeholder="Search by alias or bio" autocomplete="off">
+          <div class="mt-2.5 flex items-center gap-2" id="rosterFilters">
+            <button type="button" class="filter-btn active" data-filter="ALL">All Tiers</button>
+            <button type="button" class="filter-btn" data-filter="A8">Tier A8</button>
+            <button type="button" class="filter-btn" data-filter="A9">Tier A9</button>
+          </div>
+
+          <div id="memberGrid" class="mt-3 grid grid-cols-2 gap-2">
+            <div class="glass skeleton col-span-2 rounded-2xl p-6 text-center text-sm text-zinc-500">Loading directory…</div>
+          </div>
+          <div id="memberStatus" class="status-card"></div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Connections (compact list) -->
+      <section data-panel="conn" class="panel">
+        <div class="mx-auto max-w-2xl">
+          <div class="mb-3">
+            <p class="text-[11px] uppercase tracking-[0.22em] text-champagne-500">Connections</p>
+            <h2 class="mt-1 font-display text-xl font-semibold text-white">My Connections</h2>
+          </div>
+
+          <section id="incomingSection" class="notice mb-4 hidden rounded-2xl p-4">
+            <div class="flex items-center gap-2">
+              <span class="flex h-6 w-6 items-center justify-center rounded-full bg-champagne-400/20 text-champagne-300">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-3.5 w-3.5"><path stroke-linecap="round" stroke-linejoin="round" d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+              </span>
+              <h3 class="font-display text-sm font-semibold text-champagne-200">Incoming Requests</h3>
+              <span id="incomingCount" class="rounded-full bg-champagne-400/20 px-2 py-0.5 text-xs text-champagne-300">0</span>
+            </div>
+            <div id="incomingList" class="mt-2 grid gap-1.5"></div>
+          </section>
+
+          <section class="mb-4">
+            <p class="mb-1.5 text-[11px] uppercase tracking-[0.2em] text-zinc-500">Established</p>
+            <h3 class="mb-2 font-display text-sm font-semibold text-zinc-200">Established Connections</h3>
+            <div id="activeList" class="grid gap-1.5">
+              <div class="glass skeleton rounded-xl p-4 text-center text-sm text-zinc-500">Loading…</div>
+            </div>
+          </section>
+
+          <section>
+            <p class="mb-1.5 text-[11px] uppercase tracking-[0.2em] text-zinc-500">Outgoing</p>
+            <h3 class="mb-2 font-display text-sm font-semibold text-zinc-200">Outgoing Requests</h3>
+            <div id="outgoingList" class="grid gap-1.5">
+              <div class="glass skeleton rounded-xl p-4 text-center text-sm text-zinc-500">Loading…</div>
+            </div>
+          </section>
+
+          <p class="mt-7 text-center text-[11px] leading-relaxed text-zinc-600">
+            Connections require mutual approval. Closed connections are marked as "Closed" and never publicly exposed.
+          </p>
+        </div>
+      </section>
+
+      <!-- Tab 4: Genesis Trust Node Portal. The tab is hidden until /me
+           confirms the server-side is_genesis_node flag. Hiding it in CSS is
+           presentation only; every /node/* API re-checks the flag. -->
+      <section data-panel="node" class="panel">
+        <div class="mx-auto max-w-2xl">
+          <div class="mb-3">
+            <p class="text-[11px] uppercase tracking-[0.22em] text-champagne-500">Genesis Trust Node</p>
+            <h2 class="mt-1 font-display text-xl font-semibold text-white">Node Portal</h2>
+            <p class="mt-2 text-[11px] leading-relaxed text-zinc-500">Issue invites bound to your node ID and curate pending introductions. Every privileged action is checked against your server-side node flag.</p>
+          </div>
+
+          <section class="glass mb-4 rounded-xl p-4">
+            <div class="flex items-center justify-between gap-3">
+              <h3 class="font-display text-sm font-semibold text-zinc-200">Your Invite Codes</h3>
+              <button type="button" id="nodeGenInvites" class="ghost-btn !py-1.5 !text-[11px]">Generate 5</button>
+            </div>
+            <div id="nodeInviteList" class="mt-3 grid gap-1.5">
+              <p class="text-[11px] text-zinc-500">Loading…</p>
+            </div>
+          </section>
+
+          <section class="glass rounded-xl p-4">
+            <h3 class="mb-3 font-display text-sm font-semibold text-zinc-200">Privileged Connection Queue</h3>
+            <div id="nodePendingList" class="grid gap-1.5">
+              <p class="text-[11px] text-zinc-500">Loading…</p>
+            </div>
+            <p class="mt-4 text-[10px] leading-relaxed text-zinc-600">A closed request is always shown as Closed. There is no "declined" state.</p>
+          </section>
+          <div id="nodeStatus" class="status-card"></div>
+        </div>
+      </section>
+
+    </div>
+
+    <!-- Fixed bottom tab bar -->
+    <nav id="tabbar" class="relative z-30 flex flex-none border-t border-white/[0.08] bg-[#0b0b0d]/95 backdrop-blur-xl">
+      <button type="button" class="tabbtn active" data-tab="me" aria-selected="true">
+        <span class="ind"></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-5 w-5"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a4 4 0 1 0-8 0M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg>
+        <span class="text-[11px] tracking-wider">Profile</span>
+      </button>
+      <button type="button" class="tabbtn" data-tab="roster" aria-selected="false">
+        <span class="ind"></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-5 w-5"><path stroke-linecap="round" stroke-linejoin="round" d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span class="text-[11px] tracking-wider">Directory</span>
+      </button>
+      <button type="button" class="tabbtn" data-tab="conn" aria-selected="false">
+        <span class="ind"></span>
+        <span id="tabDot" class="tabdot"></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-5 w-5"><path stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.8 9.8 0 0 1-3.2-.6L3 21l1.7-5.3A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z"/></svg>
+        <span class="text-[11px] tracking-wider">Connections</span>
+      </button>
+      <button type="button" id="nodeTab" style="display:none" class="tabbtn" data-tab="node" aria-selected="false">
+        <span class="ind"></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" class="h-5 w-5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 2.8 20 7v9.2l-8 5.1-8-5.1V7l8-4.2Z"/><path stroke-linecap="round" stroke-linejoin="round" d="m8.6 12 2.2 2.3 4.7-5"/></svg>
+        <span class="text-[11px] tracking-wider">Node</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- V3.0 Messages: full-screen page sliding up from the bottom (with avatars on both sides) -->
+  <div id="chatPage" class="chat-page">
+    <header class="chat-head">
+      <button id="chatBack" type="button" class="chat-back" aria-label="Back">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M15 18l-6-6 6-6"/></svg>
+        <span>Back</span>
+      </button>
+      <div id="chatAvatar"></div>
+      <div class="min-w-0 flex-1">
+        <p id="chatTitle" class="mono truncate text-sm text-zinc-100">—</p>
+        <p class="text-[10px] tracking-wider text-champagne-500/80">Private message</p>
+      </div>
+    </header>
+    <div id="chatMsgs" class="chat-msgs">
+      <div class="text-center text-xs text-zinc-600">Loading messages…</div>
+    </div>
+    <footer class="chat-foot">
+      <div id="chatStatus" class="status-card"></div>
+      <div class="chat-compose">
+        <input id="chatInput" type="text" class="field-input" maxlength="2000" placeholder="Write a message…" autocomplete="off">
+        <button id="chatSend" type="button" class="chat-send" aria-label="Send">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3.4 11.2 20.6 3.6a.6.6 0 0 1 .8.8l-7.6 17.2a.6.6 0 0 1-1.1-.1l-2.6-6.5a.6.6 0 0 0-.3-.3l-6.5-2.6a.6.6 0 0 1 .1-1.1Z"/><path stroke-linecap="round" stroke-linejoin="round" d="m10.3 13.7 5.8-5.8"/></svg>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Bio editor modal -->
+  <div id="bioModal" class="modal">
+    <div class="glass w-full max-w-md rounded-2xl p-6">
+      <div class="flex items-center justify-between">
+        <h3 class="font-display text-lg font-semibold text-white">Edit Bio</h3>
+        <button id="bioCancelX" type="button" class="close-btn !px-3" aria-label="Close">✕</button>
+      </div>
+      <p class="mt-2 text-[11px] leading-relaxed text-zinc-500">A single line about yourself, up to 50 characters. Visible to members only, and never carries asset information.</p>
+      <textarea id="bioInput" class="field-input mt-4" rows="3" maxlength="50" placeholder="e.g. Long-time follower of early-stage technology and art collecting"></textarea>
+      <div class="mt-1.5 flex justify-end"><span id="bioCount" class="mono text-[11px] text-zinc-500">0 / 50</span></div>
+      <div id="bioStatus" class="status-card"></div>
+      <div class="mt-5 flex justify-end gap-2">
+        <button id="bioCancel" type="button" class="ghost-btn">Cancel</button>
+        <button id="bioSave" type="button" class="metal-btn">
+          <span id="bioSpinner" class="spinner spinner-dark"></span>Save
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PrimusLabs verification guide -->
+  <div id="primusGuide" class="modal">
+    <div class="glass w-full max-w-md rounded-2xl p-6">
+      <div class="flex items-center justify-between">
+        <h3 id="primusGuideTitle" class="font-display text-lg font-semibold text-white">Before You Begin</h3>
+        <button id="primusGuideX" type="button" class="close-btn !px-3" aria-label="Close">✕</button>
+      </div>
+      <p id="primusGuideDesc" class="mt-2 text-[11px] leading-relaxed text-zinc-500"></p>
+      <ol id="primusGuideSteps" class="primus-steps mt-4 space-y-3 text-xs leading-relaxed text-zinc-300"></ol>
+      <div class="mt-5 flex justify-end gap-2">
+        <button id="primusGuideCancel" type="button" class="ghost-btn">Back</button>
+        <button id="primusGuideContinue" type="button" class="metal-btn">I'm Ready, Continue</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---------------- DOM ---------------- */
+  var $app = document.getElementById("app");
+  var $gate = document.getElementById("gate");
+  var $gateSpinner = document.getElementById("gateSpinner");
+  var $gateStatus = document.getElementById("gateStatus");
+  var $retryGate = document.getElementById("retryGate");
+  var $tabDot = document.getElementById("tabDot");
+  var $chatPage = document.getElementById("chatPage");
+  var $bioModal = document.getElementById("bioModal");
+  var $primusGuide = document.getElementById("primusGuide");
+  var primusCfg = { enabled: false };
+  var primusGuideAction = null;
+
+  var ICON_OK = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>';
+  var ICON_BAD = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M10.3 3.9 2.4 17.4A2 2 0 0 0 4.1 20.4h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>';
+
+  /* ---------------- Generated geometric avatars (FNV-1a + mulberry32) ---------------- */
+  function fnv1a(str) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h >>> 0;
+  }
+
+  function mulberry32(a) {
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  var AV_BG = ["#141416", "#171613", "#121316", "#1a1713"];
+  var AV_FG = ["#c19b5e", "#d9b87f", "#f3dfb4", "#9c7742", "#6f5b3a", "#e8d2a4"];
+  var avatarCache = Object.create(null);
+
+  function avatarSvg(seedStr) {
+    seedStr = String(seedStr || "anonymous");
+    if (avatarCache[seedStr]) return avatarCache[seedStr];
+    var rnd = mulberry32(fnv1a(seedStr));
+    var bg = AV_BG[Math.floor(rnd() * AV_BG.length)];
+    var cell = 20, off = 0;
+    var parts = ['<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Geometric avatar">'];
+    parts.push('<rect width="100" height="100" fill="' + bg + '"/>');
+
+    for (var y = 0; y < 5; y++) {
+      for (var x = 0; x < 3; x++) {
+        var kind = Math.floor(rnd() * 5);
+        var color = AV_FG[Math.floor(rnd() * AV_FG.length)];
+        var rot = Math.floor(rnd() * 4) * 45;
+        var shape;
+        if (kind === 0) {
+          shape = '<rect x="-6" y="-6" width="12" height="12" rx="2" fill="' + color + '"/>';
+        } else if (kind === 1) {
+          shape = '<circle r="6" fill="' + color + '"/>';
+        } else if (kind === 2) {
+          shape = '<rect x="-7" y="-2" width="14" height="4" rx="2" fill="' + color + '"/>';
+        } else if (kind === 3) {
+          shape = '<path d="M0 -7 L7 0 L0 7 L-7 0 Z" fill="' + color + '"/>';
+        } else {
+          shape = '<circle r="4.5" fill="none" stroke="' + color + '" stroke-width="1.6"/>';
+        }
+        parts.push('<g transform="translate(' + (off + x * cell + cell / 2) + ' ' + (off + y * cell + cell / 2) + ') rotate(' + rot + ')">' + shape + '</g>');
+        if (x < 2) {
+          parts.push('<g transform="translate(' + (off + (4 - x) * cell + cell / 2) + ' ' + (off + y * cell + cell / 2) + ') rotate(' + (-rot) + ')">' + shape + '</g>');
+        }
+      }
+    }
+    parts.push('</svg>');
+    var svg = parts.join("");
+    avatarCache[seedStr] = svg;
+    return svg;
+  }
+
+  function avatarFrame(seedStr, tier, px) {
+    px = px || 56;
+    var cls = tier === "A9" ? "avatar-frame avatar-frame--a9" : "avatar-frame";
+    return '<div class="' + cls + '" style="width:' + px + 'px;height:' + px + 'px">' + avatarSvg(seedStr) + '</div>';
+  }
+
+  // Messages avatar: vertical [geometric avatar + 15px tier crest], like a physical ID; no hover, no glow
+  // Prefer the sender tier returned by the messages API; fall back to the cached myTier from /me
+  function chatAvatar(seedStr, tier, px) {
+    px = px || 36;
+    var badge = (tier === "A8" || tier === "A9")
+      ? '<span class="chat-badge">' + badgeSvg(tier, 15) + '</span>'
+      : "";
+    return '<span class="chat-avatar-wrap">' + avatarFrame(seedStr, tier, px) + badge + '</span>';
+  }
+
+  /* ---------------- V3.0 family crests: Tier A8 single-layer champagne gold / Tier A9 layered obsidian with flowing gold ---------------- */
+  var badgeSeq = 0;
+  function badgeSvg(tier, px) {
+    var isA9 = tier === "A9";
+    var base = px || 26;
+    var size = isA9 ? base + 2 : base;   // Tier A9 is 2px larger than Tier A8, sharpening the hierarchy
+    var n = ++badgeSeq;
+    var gid = "sg" + n, cid = "sc" + n, oid = "ob" + n, lid = "lg" + n;
+
+    /* ===== Tier A8: champagne-gold radial gradient with a single cross-shaped star (original design) ===== */
+    if (!isA9) {
+      var outer = "M24 3 L42 9 V24 C42 35 34 42 24 45 C14 42 6 35 6 24 V9 Z";
+      var inner = "M24 7.5 L38 12.3 V24 C38 32.5 32 38.5 24 41 C16 38.5 10 32.5 10 24 V12.3 Z";
+      var radial = '<radialGradient id="' + gid + '" cx="36%" cy="26%" r="82%">' +
+        '<stop offset="0" stop-color="#fbeeca"/><stop offset=".3" stop-color="#e3c891"/>' +
+        '<stop offset=".62" stop-color="#b08c50"/><stop offset=".85" stop-color="#6e5329"/>' +
+        '<stop offset="1" stop-color="#241b12"/></radialGradient>';
+      var lines = '<path d="M10 24 L38 24 M24 8 L24 42" stroke="rgba(30,22,12,.24)" stroke-width=".8"/>' +
+                  '<path d="M10 24 L38 24" stroke="rgba(255,240,205,.12)" stroke-width=".6"/>';
+      var glyph = '<path d="M24 14 L26.3 21.7 L34 24 L26.3 26.3 L24 34 L21.7 26.3 L14 24 L21.7 21.7 Z" fill="#2a2013" opacity=".84"/>' +
+                  '<circle cx="24" cy="24" r="2.2" fill="#f3dfb4" opacity=".92"/>';
+      return '<svg viewBox="0 0 48 48" width="' + size + '" height="' + size + '" class="badge-metal" role="img" aria-label="Tier A8">' +
+        '<defs>' + radial + '<clipPath id="' + cid + '"><path d="' + inner + '"/></clipPath></defs>' +
+        '<path d="' + outer + '" fill="url(#' + gid + ')" stroke="#f3dfb4" stroke-width="1" stroke-linejoin="round"/>' +
+        '<path d="' + inner + '" fill="none" stroke="rgba(255,240,205,.28)" stroke-width=".9" transform="translate(-.5 -.5)"/>' +
+        '<path d="' + inner + '" fill="none" stroke="rgba(28,20,12,.6)" stroke-width=".9" transform="translate(.5 .5)"/>' +
+        '<g clip-path="url(#' + cid + ')">' + lines + '</g>' + glyph +
+        '<path d="M9.5 11.5 Q24 4.5 38.5 11.5" fill="none" stroke="rgba(255,246,222,.42)" stroke-width=".8" stroke-linecap="round"/>' +
+        '</svg>';
+    }
+
+    /* ===== Tier A9: layered shields, deep obsidian base, flowing-gold outline, and a classical diamond lattice ===== */
+    var shieldOuter = "M24 2 L44 8 V25 C44 37 35 44 24 47 C13 44 4 37 4 25 V8 Z";
+    var shieldMid   = "M24 5.5 L41 11 V25 C41 35.2 33.2 41.8 24 44.5 C14.8 41.8 7 35.2 7 25 V11 Z";
+    var shieldInner = "M24 8.5 L37.5 13 V25 C37.5 33.5 31.5 39.2 24 41.8 C16.5 39.2 10.5 33.5 10.5 25 V13 Z";
+
+    var gold = '<radialGradient id="' + gid + '" cx="34%" cy="22%" r="86%">' +
+      '<stop offset="0" stop-color="#fff7df"/><stop offset=".28" stop-color="#ffe6ad"/>' +
+      '<stop offset=".58" stop-color="#e6c47c"/><stop offset=".82" stop-color="#a9813f"/>' +
+      '<stop offset="1" stop-color="#5d4523"/></radialGradient>';
+    var obsidian = '<radialGradient id="' + oid + '" cx="38%" cy="24%" r="88%">' +
+      '<stop offset="0" stop-color="#332c21"/><stop offset=".45" stop-color="#17140f"/>' +
+      '<stop offset="1" stop-color="#070605"/></radialGradient>';
+    var flowGold = '<linearGradient id="' + lid + '" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0" stop-color="#fff3cf"/><stop offset=".5" stop-color="#e8c77e"/>' +
+      '<stop offset="1" stop-color="#fff0c4"/></linearGradient>';
+
+    // Classical diamond lattice (clipped inside the inner shield)
+    var diamonds = "";
+    for (var dy = -14; dy <= 58; dy += 8) {
+      for (var dx = -14; dx <= 58; dx += 8) {
+        diamonds += '<path d="M' + dx + ' ' + (dy + 4) + ' L' + (dx + 4) + ' ' + dy +
+          ' L' + (dx + 8) + ' ' + (dy + 4) + ' L' + (dx + 4) + ' ' + (dy + 8) +
+          ' Z" fill="none" stroke="rgba(240,215,160,.17)" stroke-width=".5"/>';
+      }
+    }
+    // Intricate geometric frame: nested diamonds plus radial accents at the corners
+    var frame = '<path d="M24 11.5 L34 20 L24 37 L14 20 Z" fill="none" stroke="rgba(255,238,196,.32)" stroke-width=".7"/>' +
+                '<path d="M24 15 L30.4 20.4 L24 31.5 L17.6 20.4 Z" fill="none" stroke="rgba(255,238,196,.18)" stroke-width=".6"/>' +
+                '<path d="M24 8.5 V14 M24 37 V41.5 M10.5 20 H14 M34 20 H37.5" stroke="rgba(255,238,196,.24)" stroke-width=".6"/>';
+
+    // Twin stars + crown ornament
+    var glyph = '<path d="M24 12.5 L26.9 20.2 L34.5 23 L26.9 25.8 L24 33.5 L21.1 25.8 L13.5 23 L21.1 20.2 Z" fill="url(#' + lid + ')" opacity=".95"/>' +
+      '<path d="M24 16.8 L25.4 21.6 L30 23 L25.4 24.4 L24 29.2 L22.6 24.4 L18 23 L22.6 21.6 Z" fill="#0c0a07"/>' +
+      '<circle cx="24" cy="23" r="1.7" fill="url(#' + lid + ')"/>' +
+      '<path d="M15 10.5 L18.5 5.8 L24 9.2 L29.5 5.8 L33 10.5 Z" fill="url(#' + lid + ')" stroke="#8a6a34" stroke-width=".4"/>';
+
+    return '<svg viewBox="0 0 48 48" width="' + size + '" height="' + size + '" class="badge-metal badge-a9" role="img" aria-label="Tier A9">' +
+      '<defs>' + gold + obsidian + flowGold + '<clipPath id="' + cid + '"><path d="' + shieldInner + '"/></clipPath></defs>' +
+      // Outer layer: flowing-gold shield
+      '<path d="' + shieldOuter + '" fill="url(#' + gid + ')" stroke="#fff2cd" stroke-width="1.1" stroke-linejoin="round"/>' +
+      // Middle layer: brushed-gold edge (the visual separation between the two layers)
+      '<path d="' + shieldMid + '" fill="none" stroke="rgba(255,246,218,.5)" stroke-width=".75"/>' +
+      // Inner layer: deep obsidian core with flowing-gold outline
+      '<path d="' + shieldInner + '" fill="url(#' + oid + ')" stroke="url(#' + lid + ')" stroke-width="1.2" stroke-linejoin="round"/>' +
+      // Diamond lattice + geometric frame
+      '<g clip-path="url(#' + cid + ')">' + diamonds + frame + '</g>' +
+      glyph +
+      '<path d="M11 12 Q24 5 37 12" fill="none" stroke="rgba(255,246,222,.55)" stroke-width=".8" stroke-linecap="round"/>' +
+      '</svg>';
+  }
+
+  // Genesis Trust Node: black obsidian field with a brushed-gold lattice.
+  // Deliberately distinct from the A8/A9 shield and the gold Founding chip.
+  var genesisSeq = 0;
+  function genesisBadgeSvg(px) {
+    var s = px || 18;
+    var gid = "vrGenesisGold" + (++genesisSeq);
+    return '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" role="img" aria-label="Genesis Trust Node">' +
+      '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="1" y2="1">' +
+        '<stop offset="0" stop-color="#f7e7bd"/><stop offset=".45" stop-color="#c8a45f"/><stop offset="1" stop-color="#7d5c2a"/>' +
+      '</linearGradient></defs>' +
+      '<path d="M12 1.8 21 6.4v10.4L12 22.2 3 16.8V6.4z" fill="#070605" stroke="url(#' + gid + ')" stroke-width="1.1"/>' +
+      '<path d="M12 4.6 18.2 8v7.8L12 19.2 5.8 15.8V8z" fill="none" stroke="rgba(240,215,160,.42)" stroke-width=".6"/>' +
+      '<path d="m8.4 12.1 2.4 2.4 4.9-5.1" fill="none" stroke="url(#' + gid + ')" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>';
+  }
+
+  function tierBadge(tier, px) {
+    var label = tier || "Unverified";
+    return '<span class="inline-flex items-center gap-1.5">' + badgeSvg(tier, px || 22) +
+      '<span class="mono text-xs font-semibold tracking-wide text-champagne-300">' + escapeHtml(label) + '</span></span>';
+  }
+
+  /* ---------------- Utilities ---------------- */
+  function token() {
+    try { return sessionStorage.getItem("vr_session_token"); } catch (_) { return null; }
+  }
+  function codeFromId(id) {
+    var hex = String(id || "").replace(/-/g, "").slice(0, 6).toUpperCase();
+    return "VR-" + hex.slice(0, 3) + "-" + hex.slice(3);
+  }
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function shortTime(iso) {
+    var s = String(iso || "");
+    return s.length >= 16 ? s.slice(5, 16).replace("T", " ") : s;
+  }
+  function setStatus(node, ok, title, detail) {
+    if (!node) return;
+    node.className = "status-card show " + (ok ? "ok" : "bad");
+    node.innerHTML = (ok ? ICON_OK : ICON_BAD) +
+      '<div><div class="font-medium">' + escapeHtml(title) + '</div>' +
+      (detail ? '<div class="mt-1 text-xs opacity-80">' + escapeHtml(detail) + '</div>' : "") + '</div>';
+  }
+  function clearStatus(node) {
+    if (!node) return;
+    node.className = "status-card";
+    node.innerHTML = "";
+  }
+  function spin(node, on) { if (node) node.classList.toggle("on", !!on); }
+
+  /* ---------------- Unified authenticated requests ---------------- */
+  var ERROR_TEXT = {
+    missing_session: "Your secure session has timed out. Please re-authenticate to continue.", invalid_session: "Your secure session has timed out. Please re-authenticate to continue.",
+    user_not_found: "User not found", member_not_found: "Member not found",
+    cannot_request_self: "You cannot send a connection request to yourself", request_already_pending: "A request is already awaiting a response",
+    request_not_found: "Request not found or access denied", request_not_pending: "This request has already been handled",
+    invalid_payload: "Invalid request format (bios are limited to 50 characters)", holder_key_not_configured: "Identity public key is not configured. Please complete registration first",
+    connection_not_open: "The connection is not established or has been closed",
+    primus_disabled: "Live verification is not enabled yet", primus_not_configured: "PrimusLabs credentials are not fully configured",
+    primus_nonce_invalid: "The verification session has expired. Please start again", primus_binding_mismatch: "The proof does not match the current user",
+    primus_invalid_signature: "Proof signature validation failed", primus_stale_proof: "The proof has expired. Please verify again",
+    primus_threshold_not_met: "Asset threshold for Tier A8 not met", primus_session_mismatch: "The verification session does not match the signed-in user",
+    primus_app_mismatch: "Application identifier mismatch", primus_template_mismatch: "Verification template mismatch",
+    primus_address_mismatch: "Verification address mismatch", primus_platform_mismatch: "Platform mismatch",
+    session_already_processed: "This verification session has already been completed", primus_sdk_load_failed: "Verification component failed to load. Please try again",
+    primus_sdk_isolation_required: "Cross-origin isolation is not enabled on this page. Please retry over an HTTPS domain",
+    primus_page_core_not_configured: "The mobile asset endpoint is not configured. Please contact the administrator",
+    primus_page_core_mismatch: "The verification request does not match the server configuration. Please try again",
+    primus_extension_required: "Please install the Primus browser extension and try again", primus_verification_failed: "Verification did not complete. Please try again",
+    primus_engine_timeout: "The verification engine did not finish starting on this device. Please retry on a stable connection.",
+    primus_worker_failed: "This browser blocked the verification engine. Open /diag on this device and send us the report.",
+    primus_asset_unavailable: "The verification engine could not be loaded. Please retry; if it persists, open /diag.",
+    primus_asset_unreachable: "The verification engine could not be downloaded. Please check your connection and retry.",
+    primus_asset_mime: "The verification engine was served incorrectly. Please contact the administrator.",
+    primus_asset_truncated: "The verification engine download was incomplete. Please retry.",
+    primus_wasm_download_stalled: "The engine download stopped. Check your connection and retry.",
+    primus_wasm_download_timeout: "The engine download took too long. Check your connection and retry.",
+    primus_engine_aborted: "The engine failed to start on this device. Open /diag and send us the report.",
+    primus_engine_oom: "This device ran out of memory starting the engine. Close other apps and retry.",
+    primus_wasm_compile_failed: "The engine could not be compiled on this browser. Open /diag and send us the report.",
+    primus_sdk_bundle_syntax: "The verification component is not supported by this browser. Update your browser and retry.",
+    primus_sdk_bundle_network: "The verification component could not be downloaded. Check your connection and retry.",
+    primus_sdk_bundle_mime: "The verification component was served incorrectly. Please contact the administrator.",
+    primus_sdk_export_missing: "The verification component is incomplete on this device. Reload and retry.",
+    wasm_runtime_init_failed: "The verification engine initialized incorrectly. Open /diag and send us the report.",
+    wasm_runtime_timeout: "The verification engine did not become ready in time. Open /diag and send us the report.",
+    network_timeout: "Network timeout, please try again"
+  };
+
+  var MSG_SESSION_REQUIRED = "Member Center requires an active session. Please authenticate via Passkey, or generate a new identity from the registration page.";
+  var MSG_SESSION_TIMEOUT = "Your secure session has timed out. Please re-authenticate to continue.";
+
+  async function api(path, options) {
+    options = options || {};
+    var headers = options.headers || {};
+    headers["Authorization"] = "Bearer " + (token() || "");
+    if (options.body) headers["Content-Type"] = "application/json";
+    var resp = await fetch(path, {
+      method: options.method || "GET",
+      headers: headers,
+      body: options.body
+    });
+    var data = null;
+    try { data = await resp.json(); } catch (_) { data = null; }
+    if (resp.status === 401) {
+      showGate(MSG_SESSION_TIMEOUT);
+      throw new Error("invalid_session");
+    }
+    if (!resp.ok) {
+      var code = (data && (data.error || data.detail)) || ("HTTP " + resp.status);
+      if (Array.isArray(code)) code = "invalid_payload";
+      var err = new Error(typeof code === "string" ? code : JSON.stringify(code));
+      err.status = resp.status;
+      throw err;
+    }
+    return data;
+  }
+  function humanError(err) { return window.vrSafeMessage(err, ERROR_TEXT); }
+
+  // Never use a blocking alert() while the engine boots: a modal dialog blocks
+  // the main thread, which starves the wasm instantiation and the pthread
+  // handshake and looks exactly like a deadlock. Report through the status
+  // card / a toast instead.
+  function vrToast(text) {
+    if (!text) return;
+    var host = document.getElementById("vrToastHost");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "vrToastHost";
+      host.className = "fixed inset-x-4 bottom-24 z-[80] flex flex-col items-center gap-2 sm:inset-x-auto sm:right-6";
+      document.body.appendChild(host);
+    }
+    var el = document.createElement("div");
+    el.className = "glass max-w-md rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-sm leading-relaxed text-rose-100 shadow-xl";
+    el.setAttribute("role", "alert");
+    el.textContent = text;
+    host.appendChild(el);
+    setTimeout(function () {
+      el.style.transition = "opacity .4s ease";
+      el.style.opacity = "0";
+      setTimeout(function () { try { host.removeChild(el); } catch (_) {} }, 420);
+    }, 6000);
+  }
+
+  function userAlert(message) {
+    var text = String(message || "");
+    // Technical diagnostics stay in the console; members only see a graceful English notice.
+    var isSdk = /^(SDK error|Mock issuance failed|Diagnostic)/i.test(text);
+    if (isSdk) {
+      console.error("[Vetted Room] " + text);
+    }
+    // Map on the bare reason code so the shared dictionary actually applies.
+    var payload = text.replace(/^(SDK error|Mock issuance failed|Diagnostic)\s*:\s*/i, "");
+    var safe = window.vrSafeMessage(payload, ERROR_TEXT);
+    var node = document.getElementById("issueResult");
+    if (node && /^status-card/.test(node.className || "") && /^(SDK error|Mock issuance failed)/i.test(text)) {
+      // A failure card is already on screen (it usually explains more, e.g. the
+      // /diag hint); do not replace it with a shorter notice.
+      if (!/\bshow bad\b/.test(node.className || "")) setStatus(node, false, safe, "");
+      return;
+    }
+    vrToast(safe);
+  }
+
+  function showGate(message) {
+    $app.classList.add("hidden");
+    $gate.classList.remove("hidden");
+    $gate.classList.add("flex");
+    if (message) setStatus($gateStatus, false, message, "For your security, sessions expire automatically.");
+  }
+  function showApp() {
+    $gate.classList.add("hidden");
+    $gate.classList.remove("flex");
+    $app.classList.remove("hidden");
+  }
+
+  /* ---------------- Smooth bottom-tab switching ---------------- */
+  var loaded = { me: true, roster: false, conn: false, node: false };
+
+  function switchTab(name) {
+    var panels = document.querySelectorAll("[data-panel]");
+    for (var i = 0; i < panels.length; i++) {
+      panels[i].classList.toggle("active", panels[i].getAttribute("data-panel") === name);
+    }
+    var btns = document.querySelectorAll("[data-tab]");
+    for (var j = 0; j < btns.length; j++) {
+      var on = btns[j].getAttribute("data-tab") === name;
+      btns[j].classList.toggle("active", on);
+      btns[j].setAttribute("aria-selected", on ? "true" : "false");
+    }
+    if (!loaded[name]) {
+      loaded[name] = true;
+      if (name === "roster") loadMembers();
+      if (name === "conn") loadConnections();
+      if (name === "node") loadNodePortal();
+    }
+  }
+
+  /* ---------------- Profile ---------------- */
+  var myId = null;
+  var isGenesisNode = false;
+  var mySeed = null;      // Avatar seed for "me" in messages
+  var myTier = null;      // My tier in messages, used for the avatar crest
+  var myBio = "";
+
+  // Dodo returns here (DODO_RETURN_URL=/dashboard) with a payment_id. The
+  // browser may only NAME it; the server asks Dodo and only Dodo's response
+  // counts. The signed webhook remains authoritative.
+  function confirmReturnedPayment() {
+    var params = new URLSearchParams(location.search);
+    var paymentId = params.get("payment_id") || "";
+    if (!paymentId || !/^[A-Za-z0-9_-]{1,128}$/.test(paymentId)) return;
+    var t = token();
+    if (!t) return;
+    fetch("/api/v1/dodo/reconcile", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + t,
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify({ payment_id: paymentId })
+    }).then(function (resp) { return resp.ok ? resp.json() : null; })
+      .then(function () { loadMe(); })  // refresh badge + directory gate
+      .catch(function () { /* signed webhook remains authoritative */ });
+  }
+
+  async function loadMe() {
+    var me = await api("/api/v1/me");
+    myId = me.id;
+    mySeed = me.email || me.id;
+    myTier = me.tier || null;
+    myBio = me.short_bio || "";
+    document.getElementById("meEmail").textContent = me.email || "—";
+    document.getElementById("meBio").textContent = myBio || "Add a bio · Click to edit";
+    document.getElementById("meFingerprint").textContent = me.holder_fingerprint || "—";
+    document.getElementById("meAvatar").innerHTML = avatarFrame(mySeed, me.tier, 64);
+    document.getElementById("meTierBox").innerHTML = tierBadge(me.tier, 28);
+    document.getElementById("headerTier").textContent = me.tier || "Unverified";
+    // Founding Member is driven by a server-side paid-order check, never by
+    // a client-supplied flag and never by a tier credential.
+    var founding = document.getElementById("foundingBadge");
+    if (founding) founding.style.display = me.founding_member ? "block" : "none";
+    // Node Portal visibility is presentation only. The /node API keeps its
+    // own server-side gate even if a member unhides this tab by hand.
+    isGenesisNode = !!me.is_genesis_node;
+    var nodeTab = document.getElementById("nodeTab");
+    if (nodeTab) nodeTab.style.display = isGenesisNode ? "" : "none";
+    var genesisBadge = document.getElementById("genesisBadge");
+    if (genesisBadge) genesisBadge.style.display = isGenesisNode ? "block" : "none";
+    var genesisIcon = document.getElementById("genesisBadgeIcon");
+    if (genesisIcon && isGenesisNode) genesisIcon.innerHTML = genesisBadgeSvg(18);
+    return me;
+  }
+
+  /* ---------------- Genesis Node Portal ---------------- */
+  async function loadNodePortal() {
+    if (!isGenesisNode) return;
+    try {
+      var invites = await api("/api/v1/node/invites");
+      var items = (invites && invites.items) || [];
+      document.getElementById("nodeInviteList").innerHTML = items.length
+        ? items.map(function (i) {
+            return '<div class="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] px-3 py-2">' +
+              '<span class="mono text-[11px] tracking-wider text-zinc-200">' + escapeHtml(i.code) + '</span>' +
+              '<span class="text-[10px] text-zinc-500">' + escapeHtml(i.status || "active") + ' · ' + (i.used_count || 0) + '/' + (i.max_uses || 1) + '</span>' +
+              '</div>';
+          }).join("")
+        : '<p class="text-[11px] text-zinc-500">No invite codes yet. Generate your first batch.</p>';
+
+      var queue = await api("/api/v1/node/connections/pending");
+      var pending = (queue && queue.items) || [];
+      document.getElementById("nodePendingList").innerHTML = pending.length
+        ? pending.map(function (c) {
+            var label = codeFromId(c.requester_id) + " → " + codeFromId(c.target_id);
+            return '<div class="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] px-3 py-2">' +
+              '<span class="mono text-[11px] text-zinc-300">' + escapeHtml(label) + '</span>' +
+              '<span class="flex gap-2">' +
+                '<button type="button" class="ghost-btn !py-1 !text-[10px]" data-node-approve="' + escapeHtml(c.id) + '">Approve</button>' +
+                '<button type="button" class="ghost-btn !py-1 !text-[10px]" data-node-close="' + escapeHtml(c.id) + '">Close</button>' +
+              '</span>' +
+              '</div>';
+          }).join("")
+        : '<p class="text-[11px] text-zinc-500">No pending introductions.</p>';
+    } catch (err) {
+      setStatus(document.getElementById("nodeStatus"), false, "Node Portal unavailable", humanError(err));
+    }
+  }
+
+  /* ---------------- V3.0 bio editor modal ---------------- */
+  function openBioEditor() {
+    var input = document.getElementById("bioInput");
+    input.value = myBio;
+    document.getElementById("bioCount").textContent = input.value.length + " / 50";
+    clearStatus(document.getElementById("bioStatus"));
+    $bioModal.classList.add("open");
+    setTimeout(function () { input.focus(); }, 60);
+  }
+  function closeBioEditor() { $bioModal.classList.remove("open"); }
+
+  async function saveBio() {
+    var input = document.getElementById("bioInput");
+    var text = input.value.trim();
+    if (text.length > 50) {
+      setStatus(document.getElementById("bioStatus"), false, "Bio is too long", "Please keep it under 50 characters and try again.");
+      return;
+    }
+    var btn = document.getElementById("bioSave");
+    btn.disabled = true;
+    spin(document.getElementById("bioSpinner"), true);
+    clearStatus(document.getElementById("bioStatus"));
+    try {
+      await api("/api/v1/me", { method: "PUT", body: JSON.stringify({ short_bio: text }) });
+      myBio = text;
+      document.getElementById("meBio").textContent = myBio || "Add a bio · Click to edit";
+      closeBioEditor();
+    } catch (err) {
+      setStatus(document.getElementById("bioStatus"), false, "Save failed", humanError(err));
+    } finally {
+      btn.disabled = false;
+      spin(document.getElementById("bioSpinner"), false);
+    }
+  }
+
+  /* ---------------- Member Directory (search + filter + compact two-column grid) ---------------- */
+  var $memberGrid = document.getElementById("memberGrid");
+  var $memberStatus = document.getElementById("memberStatus");
+  var membersCache = [];
+  var rosterFilter = "ALL";
+  var rosterQuery = "";
+
+  // The directory gate is enforced by GET /api/v1/members (403). This is only
+  // the presentation layer: removing this JS cannot unlock the data.
+  function showDirectoryLock() {
+    membersCache = [];
+    $memberGrid.innerHTML =
+      '<div class="glass col-span-2 rounded-2xl p-8 text-center">' +
+        '<svg viewBox="0 0 24 24" width="30" height="30" style="margin:0 auto 14px;display:block;" fill="none" stroke="#d9b87f" stroke-width="1.4" aria-hidden="true">' +
+          '<rect x="4.5" y="10.5" width="15" height="10" rx="2.4"/><path d="M8 10.5V7.6a4 4 0 0 1 8 0v2.9"/><circle cx="12" cy="15.5" r="1.2" fill="#d9b87f" stroke="none"/>' +
+        '</svg>' +
+        '<h3 style="margin:0 0 8px;font-size:15px;font-weight:600;color:#f3dfb4;">Member Directory is locked</h3>' +
+        '<p style="margin:0 auto 18px;max-width:380px;font-size:12px;line-height:1.7;color:#8b8b91;">The directory opens once your membership payment is confirmed. Verification is a separate step — payment never grants a tier.</p>' +
+        '<a href="/billing" style="display:inline-block;padding:10px 22px;border-radius:9999px;font-size:12px;font-weight:600;color:#17150f;background:linear-gradient(112deg,#a67c3d,#e8d2a4 26%,#c8a45f 46%,#f0dcb0 60%,#a67c3d);text-decoration:none;">Unlock with membership</a>' +
+      '</div>';
+  }
+
+  function renderMembers() {
+    var q = rosterQuery.toLowerCase();
+    var list = membersCache.filter(function (m) {
+      if (rosterFilter !== "ALL" && m.tier !== rosterFilter) return false;
+      if (q && (codeFromId(m.id) + " " + (m.short_bio || "")).toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+    if (!list.length) {
+      $memberGrid.innerHTML = '<div class="glass col-span-2 rounded-2xl p-8 text-center"><p class="text-sm text-zinc-300">Invite your network or wait for approvals.</p><p class="mt-2 text-[11px] leading-relaxed text-zinc-600">No members match this search. The directory only lists verified holders.</p></div>';
+      return;
+    }
+    $memberGrid.innerHTML = list.map(function (m) {
+      return '<article class="glass interactive rounded-xl p-2.5">' +
+        '<div class="flex items-center gap-2">' +
+          avatarFrame(m.id, m.tier, 38) +
+          '<div class="min-w-0">' +
+            '<p class="mono truncate text-[11px] tracking-wider text-zinc-200">' + escapeHtml(codeFromId(m.id)) + '</p>' +
+            '<div class="mt-0.5 flex items-center gap-1.5">' + tierBadge(m.tier, 15) +
+              (m.founding_member ? '<span title="Founding Member" style="font-size:9px;letter-spacing:.1em;color:#f0dcb0;">FOUNDING</span>' : '') +
+              (m.is_genesis_node ? '<span title="Genesis Trust Node">' + genesisBadgeSvg(15) + '</span>' : '') +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<p class="clamp2 mt-2 min-h-[1.9rem] text-[11px] leading-snug text-zinc-400">' + escapeHtml(m.short_bio || "This member prefers to stay private.") + '</p>' +
+        '<button type="button" class="ghost-btn mt-2 w-full !py-1.5 !text-[11px]" data-request-target="' + escapeHtml(m.id) + '">Request Connection</button>' +
+        '</article>';
+    }).join("");
+  }
+
+  async function loadMembers() {
+    spin(document.getElementById("refreshSpinner"), true);
+    clearStatus($memberStatus);
+    try {
+      var data = await api("/api/v1/members");
+      var all = (data && data.members) || [];
+      membersCache = all.filter(function (m) { return m.id !== myId; });
+      renderMembers();
+    } catch (err) {
+      if (err && (err.status === 403 || /directory_locked/.test(String(err.message || "")))) {
+        showDirectoryLock();
+        setStatus($memberStatus, false, "Directory locked", "Confirm your membership payment to open the directory.");
+      } else {
+        setStatus($memberStatus, false, "Directory could not be loaded", humanError(err));
+      }
+    } finally {
+      spin(document.getElementById("refreshSpinner"), false);
+    }
+  }
+
+  /* ---------------- Connections (compact list) ---------------- */
+  var STATUS_LABEL = { pending: "Pending", approved: "Connected", closed: "Closed" };
+
+  function peerOf(r) { return r.requester_id === myId ? r.target_id : r.requester_id; }
+
+  function connectionRow(r, extra) {
+    var peer = peerOf(r);
+    return '<div class="glass flex flex-wrap items-center gap-2 rounded-lg px-3 py-2.5">' +
+      avatarFrame(peer, null, 36) +
+      '<div class="min-w-0 flex-1">' +
+        '<p class="mono truncate text-xs tracking-wider text-zinc-200">' + escapeHtml(codeFromId(peer)) + '</p>' +
+        '<p class="mt-0.5 text-[10px] text-zinc-500">' + escapeHtml(shortTime(r.created_at)) + '</p>' +
+      '</div>' +
+      (extra || '<span class="rounded-full border border-champagne-500/25 bg-champagne-500/[0.06] px-2.5 py-0.5 text-[11px] text-champagne-300">' + escapeHtml(STATUS_LABEL[r.status] || "Closed") + '</span>') +
+      '</div>';
+  }
+
+  async function loadIncoming() {
+    var data = await api("/api/v1/connection/requests?direction=incoming");
+    var items = (data && data.requests) || [];
+    $tabDot.classList.toggle("on", items.length > 0);
+    var $sec = document.getElementById("incomingSection");
+    if (!items.length) { $sec.classList.add("hidden"); return; }
+    $sec.classList.remove("hidden");
+    document.getElementById("incomingCount").textContent = String(items.length);
+    document.getElementById("incomingList").innerHTML = items.map(function (r) {
+      return connectionRow(r,
+        '<div class="flex gap-1.5">' +
+          '<button type="button" class="approve-btn" data-approve="' + escapeHtml(r.id) + '">Approve</button>' +
+          '<button type="button" class="close-btn" data-close="' + escapeHtml(r.id) + '">Close</button>' +
+        '</div>');
+    }).join("");
+  }
+
+  async function loadActive() {
+    var data = await api("/api/v1/connection/requests?direction=active");
+    var items = (data && data.requests) || [];
+    var $list = document.getElementById("activeList");
+    if (!items.length) {
+      $list.innerHTML = '<div class="glass rounded-xl p-8 text-center"><p class="text-sm text-zinc-300">Invite your network or wait for approvals.</p><p class="mt-2 text-[11px] leading-relaxed text-zinc-600">Connections are request-based. Nothing is public, and nothing is ranked.</p></div>';
+      return;
+    }
+    $list.innerHTML = items.map(function (r) {
+      var peer = peerOf(r);
+      return connectionRow(r,
+        '<button type="button" class="approve-btn !py-1.5" data-chat="' + escapeHtml(r.id) + '" data-peer="' + escapeHtml(peer) + '">Send Message</button>');
+    }).join("");
+  }
+
+  async function loadOutgoing() {
+    var data = await api("/api/v1/connection/requests?direction=outgoing");
+    var items = (data && data.requests) || [];
+    var $list = document.getElementById("outgoingList");
+    if (!items.length) {
+      $list.innerHTML = '<div class="glass rounded-xl p-8 text-center"><p class="text-sm text-zinc-300">Invite your network or wait for approvals.</p><p class="mt-2 text-[11px] leading-relaxed text-zinc-600">Nothing is sent without your explicit request.</p></div>';
+      return;
+    }
+    $list.innerHTML = items.map(function (r) { return connectionRow(r); }).join("");
+  }
+
+  async function loadConnections() {
+    await Promise.all([loadIncoming(), loadActive(), loadOutgoing()]);
+  }
+
+  /* ---------------- V3.0 full-screen messages (slide-up + avatars on both sides + 5-second polling) ---------------- */
+  var $chatMsgs = document.getElementById("chatMsgs");
+  var $chatStatus = document.getElementById("chatStatus");
+  var chat = { id: null, peer: null, timer: null, sig: "" };
+
+  function openChat(connId, peerId) {
+    chat.id = connId;
+    chat.peer = peerId;
+    chat.sig = "";
+    document.getElementById("chatTitle").textContent = codeFromId(peerId);
+    document.getElementById("chatAvatar").innerHTML = avatarFrame(peerId, null, 34);
+    $chatMsgs.innerHTML = '<div class="text-center text-xs text-zinc-600">Loading messages…</div>';
+    clearStatus($chatStatus);
+    $chatPage.classList.add("open");
+    setTimeout(function () { document.getElementById("chatInput").focus(); }, 360);
+    pollMessages();
+    if (chat.timer) clearInterval(chat.timer);
+    chat.timer = setInterval(pollMessages, 5000);
+  }
+
+  function closeChat() {
+    if (chat.timer) { clearInterval(chat.timer); chat.timer = null; }
+    $chatPage.classList.remove("open");
+    chat.id = null;
+  }
+
+  async function pollMessages() {
+    if (!chat.id) return;
+    try {
+      var data = await api("/api/v1/connection/" + chat.id + "/messages");
+      var msgs = (data && data.messages) || [];
+      var sig = msgs.map(function (m) { return m.id; }).join(",");
+      if (sig === chat.sig) return;
+      chat.sig = sig;
+      if (!msgs.length) {
+        $chatMsgs.innerHTML = '<div class="py-8 text-center text-xs text-zinc-600">No messages yet — start with a courteous hello.</div>';
+        return;
+      }
+      $chatMsgs.innerHTML = msgs.map(function (m) {
+        var mine = m.sender_id === myId;
+        // Prefer the sender tier from the messages API (both sides); fall back to the cached myTier from /me
+        var tier = m.tier || (mine ? myTier : null);
+        var av = chatAvatar(mine ? (mySeed || "me") : chat.peer, tier, 36);
+        var bubble = '<div class="msg-bubble">' + escapeHtml(m.content) +
+          '<div class="msg-meta">' + escapeHtml(shortTime(m.created_at)) + '</div></div>';
+        return '<div class="msg-row' + (mine ? " mine" : "") + '">' +
+          (mine ? bubble + av : av + bubble) + '</div>';
+      }).join("");
+      $chatMsgs.scrollTop = $chatMsgs.scrollHeight;
+    } catch (err) {
+      setStatus($chatStatus, false, "Could not load messages", humanError(err));
+    }
+  }
+
+  async function sendMessage() {
+    var input = document.getElementById("chatInput");
+    var text = input.value.trim();
+    if (!text || !chat.id) return;
+    var btn = document.getElementById("chatSend");
+    btn.disabled = true;
+    clearStatus($chatStatus);
+    try {
+      await api("/api/v1/connection/" + chat.id + "/messages", {
+        method: "POST", body: JSON.stringify({ content: text })
+      });
+      input.value = "";
+      chat.sig = "";
+      await pollMessages();
+    } catch (err) {
+      setStatus($chatStatus, false, "Send failed", humanError(err));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  /* ---------------- Event bindings ---------------- */
+  var tabs = document.querySelectorAll("[data-tab]");
+  for (var ti = 0; ti < tabs.length; ti++) {
+    tabs[ti].addEventListener("click", function () { switchTab(this.getAttribute("data-tab")); });
+  }
+
+  document.getElementById("rosterSearch").addEventListener("input", function () {
+    rosterQuery = this.value.trim();
+    renderMembers();
+  });
+  document.getElementById("rosterFilters").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-filter]");
+    if (!btn) return;
+    rosterFilter = btn.getAttribute("data-filter");
+    var all = this.querySelectorAll("[data-filter]");
+    for (var i = 0; i < all.length; i++) all[i].classList.toggle("active", all[i] === btn);
+    renderMembers();
+  });
+
+  document.getElementById("btnRefresh").addEventListener("click", function () { loadMembers(); });
+
+  // Genesis Node Portal (the buttons are also server-gated by /node/*).
+  document.getElementById("nodeGenInvites").addEventListener("click", async function () {
+    var btn = this;
+    btn.disabled = true;
+    clearStatus(document.getElementById("nodeStatus"));
+    try {
+      await api("/api/v1/node/invites/generate", {
+        method: "POST", body: JSON.stringify({ count: 5, max_uses: 1 })
+      });
+      setStatus(document.getElementById("nodeStatus"), true, "Invites generated", "Five codes are now bound to your node ID.");
+      await loadNodePortal();
+    } catch (err) {
+      setStatus(document.getElementById("nodeStatus"), false, "Could not generate invites", humanError(err));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  document.getElementById("nodePendingList").addEventListener("click", async function (e) {
+    var approve = e.target.closest("[data-node-approve]");
+    var close = e.target.closest("[data-node-close]");
+    var id = approve ? approve.getAttribute("data-node-approve") : (close ? close.getAttribute("data-node-close") : null);
+    if (!id) return;
+    var action = approve ? "approve" : "close";
+    try {
+      await api("/api/v1/node/connections/" + encodeURIComponent(id) + "/" + action, { method: "POST" });
+      setStatus(document.getElementById("nodeStatus"), true, "Request updated", "The introduction is now " + (approve ? "Connected" : "Closed") + ".");
+      await loadNodePortal();
+      loadConnections();
+    } catch (err) {
+      setStatus(document.getElementById("nodeStatus"), false, "Could not update request", humanError(err));
+    }
+  });
+
+  // Bio editor
+  document.getElementById("meBioRow").addEventListener("click", openBioEditor);
+  document.getElementById("meBioRow").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openBioEditor(); }
+  });
+  document.getElementById("bioInput").addEventListener("input", function () {
+    document.getElementById("bioCount").textContent = this.value.length + " / 50";
+  });
+  document.getElementById("bioCancel").addEventListener("click", closeBioEditor);
+  document.getElementById("bioCancelX").addEventListener("click", closeBioEditor);
+  document.getElementById("bioSave").addEventListener("click", saveBio);
+  $bioModal.addEventListener("click", function (e) { if (e.target === $bioModal) closeBioEditor(); });
+
+  // Full-screen messages
+  document.getElementById("chatBack").addEventListener("click", closeChat);
+  document.getElementById("chatSend").addEventListener("click", sendMessage);
+  document.getElementById("chatInput").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); sendMessage(); }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    if (chat.id) closeChat();
+    else if ($bioModal.classList.contains("open")) closeBioEditor();
+    else if ($primusGuide.classList.contains("open")) closePrimusGuide();
+  });
+
+  /* ---------------- PrimusLabs live asset verification ---------------- */
+  function detectPlatform() {
+    var ua = (navigator.userAgent || "").toLowerCase();
+    // OpenHarmony / HarmonyOS do not put "android" in their UA. Matching only
+    // "android" classifies them as pc, which then takes the desktop path that
+    // needs a browser extension — guaranteed to fail on a phone.
+    if (/android|openharmony|harmonyos|arkweb/.test(ua)) return "android";
+    if (/iphone|ipad|ipod|cpu ios/.test(ua)) return "ios";
+    // iPadOS 13+ sends a desktop UA (Macintosh); fall back to the touch count.
+    if (navigator.maxTouchPoints > 1 && /macintosh/.test(ua)) return "ios";
+    return "pc";
+  }
+
+  function isMobileDevice() {
+    var ua = (navigator.userAgent || "").toLowerCase();
+    if (/iphone|ipad|ipod|android|openharmony|harmonyos|arkweb|mobile/.test(ua)) return true;
+    if (navigator.maxTouchPoints > 1 && /macintosh/.test(ua)) return true;
+    return false;
+  }
+
+  function extensionLikelyInstalled() {
+    return !!(window.primus || window.pado || window.padoExtension);
+  }
+
+  function openPrimusGuide(platform, action) {
+    var title = document.getElementById("primusGuideTitle");
+    var desc = document.getElementById("primusGuideDesc");
+    var steps = document.getElementById("primusGuideSteps");
+    var items = [];
+    if (platform === "pc") {
+      title.textContent = "Desktop Verification Setup";
+      desc.textContent = "On desktop, the Primus browser extension hosts the zkTLS session. Please install it first.";
+      items = [
+        "Install the Primus / PADO browser extension, then refresh this page to continue.",
+        "After clicking 'Verify Tier', authorize bank sign-in in the extension popup.",
+        "The platform receives only the tier result — never your account details or amounts."
+      ];
+    } else {
+      title.textContent = platform === "ios" ? "iOS Verification Setup" : "Android Verification Setup";
+      desc.textContent = "On mobile, the Primus Page Core SDK is used — no browser extension required. The local zero-knowledge proving component loads on first use.";
+      items = [
+        "Keep this page in the foreground. Proof generation takes about 1–3 minutes; please do not close the page.",
+        "Sign in to your bank or brokerage account in the verification window and authorize data access.",
+        "The platform receives only the asset tier result — never your account details or amounts."
+      ];
+    }
+    steps.innerHTML = items.map(function (s) { return "<li>" + escapeHtml(s) + "</li>"; }).join("");
+    primusGuideAction = action || null;
+    $primusGuide.classList.add("open");
+  }
+
+  function closePrimusGuide() {
+    $primusGuide.classList.remove("open");
+    primusGuideAction = null;
+  }
+
+  /* ============================================================================
+     Primus Page Core — mobile zkTLS engine loader
+     ============================================================================
+     Hard rule: every asset is addressed by a SAME-ORIGIN path. Never build an
+     absolute URL with a host name.
+
+     A cross-origin URL does not fail loudly here — it fails *silently*:
+
+       1. `new Worker(url)` throws SecurityError while `PThread.initMainThread()`
+          spawns the pool, aborting `run()` before it starts; and
+       2. each pthread worker calls `importScripts(url)`, which is a NetworkError
+          *inside* the worker and never reaches the page.
+
+     Either way `removeRunDependency("wasm-instantiate")` is never released, so
+     `calledRun` stays false and the UI waits forever at "loading". That is the
+     mobile deadlock. So: relative base, a preflight on every asset, a real
+     worker smoke test, and an error listener on every worker so a failure
+     surfaces in seconds instead of hanging.
+     ========================================================================== */
+  var PRIMUS_BASE = "/static/vendor/page-core/";
+  var PRIMUS_INIT_URL = PRIMUS_BASE + "primus_zk.js";
+  var PRIMUS_GLUE_URL = PRIMUS_BASE + "client_plugin.js";
+  var PRIMUS_WORKER_URL = PRIMUS_BASE + "client_plugin.worker.js";
+  var PRIMUS_WASM_URL = PRIMUS_BASE + "client_plugin.wasm";
+  var PRIMUS_LOCAL_PAGE_CORE_SDK = "/static/vendor/primus-page-core.bundle.js";
+
+  // Worker compatibility layer (mobile fallback).
+  //
+  // A worker script response must carry the same COOP/COEP as the document.
+  // A worker is a new realm and cannot "downgrade" the embedder policy, so a
+  // script served without COEP is rejected outright by new Worker(url) — with
+  // no error message on iOS Safari or on HarmonyOS browsers. WebKit #261734
+  // adds a second Safari-only failure around COEP + CORP.
+  //
+  // Two layers:
+  //   1. the server now sends COEP/COOP on every page-core asset (the correct
+  //      fix, and the preferred path);
+  //   2. if a device still refuses, mobile falls back to a blob worker. A
+  //      blob: worker inherits the document's embedder policy and ignores the
+  //      script's headers, so it needs no second single-threaded wasm build.
+  //
+  // Control: ?compat=force to always use the fallback, ?compat=off to disable.
+  var PRIMUS_COMPAT_MODE = (function () {
+    try {
+      var v = new URLSearchParams(location.search).get("compat");
+      if (v === "force" || v === "off") return v;
+    } catch (_) {}
+    return "auto";
+  })();
+  var primusWorkerCompatUrl = null;
+  var primusWorkerCompatUsed = false;
+  var PRIMUS_LOCAL_EXTENSION_SDK = "/static/vendor/primus-zktls.bundle.js";
+
+  // 4.8 MB wasm over mobile data plus a 4-thread pool: 45 s was never enough.
+  var PRIMUS_BOOT_TIMEOUT_MS = 180000;
+  // The wasm *stream* has its own watchdog. A single ReadableStream.read() that
+  // never resolves is the exact "Preparing the local proving engine (99%)"
+  // mobile deadlock: the progress bar is clamped at 99%, and the outer
+  // bootstrap timeout cannot cancel a stalled fetch or clear that card.
+  var PRIMUS_WASM_STALL_MS = 30000;
+  var PRIMUS_WASM_TOTAL_MS = 120000;
+
+  var primusEngine = {
+    stage: "idle",
+    wasmBytes: 0,
+    wasmReceived: 0,
+    wasmTotal: 0,
+    wasmEncoding: "unknown",
+    compileMode: "unknown",
+    streamFallback: false,
+    streamReason: "",
+    oomReason: "",
+    compileReason: "",
+    lastError: "",
+    abortReason: "",
+    workerError: "",
+    notes: []
+  };
+
+  function primusNote(message) {
+    primusEngine.notes.push(String(message));
+    if (primusEngine.notes.length > 24) primusEngine.notes.shift();
+  }
+
+  function primusEnv() {
+    return {
+      href: location.href,
+      https: location.protocol === "https:",
+      secure: !!window.isSecureContext,
+      isolated: !!window.crossOriginIsolated,
+      sab: typeof SharedArrayBuffer === "function",
+      wasm: typeof WebAssembly === "object",
+      workers: typeof Worker === "function",
+      cores: navigator.hardwareConcurrency || 0,
+      // Chromium exposes an approximate RAM estimate; iOS omits it. Useful
+      // evidence when a 4-thread wasm pool is killed for memory pressure.
+      deviceMemory: navigator.deviceMemory || 0,
+      ua: navigator.userAgent
+    };
+  }
+
+  function primusFatal(code, detail) {
+    if (!primusEngine.lastError) primusEngine.lastError = String(detail || code);
+    console.error("[Vetted Room] " + code + " :: " + detail);
+    var err = new Error(code);
+    err.primusDetail = String(detail || "");
+    return err;
+  }
+
+  // Compact one-line state dump, shown in the failure card and kept in
+  // sessionStorage so /diag can render it after the user navigates there.
+  function primusSnapshot() {
+    var M = window.Module || {};
+    var P = M.PThread;
+    var pool = P && P.unusedWorkers ? P.unusedWorkers.length : -1;
+    var parts = [
+      "stage=" + primusEngine.stage,
+      "calledRun=" + !!M.calledRun,
+      "asm=" + !!(M.asm && M.asm.callAlgorithm),
+      "cwrap=" + (typeof M.cwrap === "function"),
+      "moduleCallAlgorithm=" + (typeof window.Module_callAlgorithm),
+      "primusZktlsInit=" + (typeof window.primusZktlsInit),
+      "pthreadPool=" + pool,
+      "wasmBytes=" + primusEngine.wasmBytes,
+      "wasmReceived=" + (primusEngine.wasmReceived || 0),
+      "wasmTotal=" + (primusEngine.wasmTotal || 0),
+      "wasmEncoding=" + (primusEngine.wasmEncoding || "unknown"),
+      "compileMode=" + primusEngine.compileMode,
+      "streamFallback=" + primusEngine.streamFallback,
+      "isolated=" + !!window.crossOriginIsolated,
+      "sab=" + (typeof SharedArrayBuffer === "function"),
+      "workerCompat=" + (primusWorkerCompatUsed ? "blob" : "direct"),
+      "compatUrlMounted=" + !!(M && M.__primusWorkerCompatUrl)
+    ];
+    if (primusEngine.lastError) parts.push("err=" + primusEngine.lastError.slice(0, 200));
+    if (primusEngine.workerError) parts.push("workerErr=" + primusEngine.workerError.slice(0, 160));
+    if (primusEngine.abortReason) parts.push("abort=" + primusEngine.abortReason.slice(0, 160));
+    if (primusEngine.streamReason) parts.push("streamReason=" + primusEngine.streamReason.slice(0, 160));
+    if (primusEngine.oomReason) parts.push("oom=" + primusEngine.oomReason.slice(0, 160));
+    if (primusEngine.compileReason) parts.push("compileReason=" + primusEngine.compileReason.slice(0, 160));
+    return parts.join(" ");
+  }
+
+  function rememberPrimusDiag(code, err) {
+    try {
+      sessionStorage.setItem("vr_primus_diag", JSON.stringify({
+        code: code || "",
+        at: new Date().toISOString(),
+        snapshot: primusSnapshot(),
+        env: primusEnv(),
+        // Keep the ORIGINAL error (name/message/stack/detail). The user-facing
+        // message is intentionally generic; the report must not be.
+        error: err ? {
+          name: String(err.name || "Error"),
+          message: String(err.message || "").slice(0, 600),
+          detail: String(err.primusDetail || "").slice(0, 1200),
+          stack: String(err.stack || "").slice(0, 1600)
+        } : null,
+        notes: primusEngine.notes
+      }));
+    } catch (_) {}
+  }
+
+  function assertLocalAsset(url) {
+    var target = String(url || "");
+    if (/^\/static\//.test(target)) return target;
+    throw primusFatal("primus_local_asset_required", target);
+  }
+
+  function withTimeout(promise, ms, label) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        console.error("[Vetted Room] " + label + " timed out after " + Math.round(ms / 1000) + "s");
+        reject(primusFatal(label + "_timeout", "no answer after " + Math.round(ms / 1000) + "s"));
+      }, ms);
+      Promise.resolve(promise).then(
+        function (value) { clearTimeout(timer); resolve(value); },
+        function (err) { clearTimeout(timer); reject(err); }
+      );
+    });
+  }
+
+  async function loadPrimusSdk(url, label) {
+    // The bundle is always local; any stale remote URL from server config is ignored.
+    var tag = label || "page_core";
+    var local = tag === "extension"
+      ? PRIMUS_LOCAL_EXTENSION_SDK
+      : (typeof url === "string" && /^\/static\//.test(url) ? url : PRIMUS_LOCAL_PAGE_CORE_SDK);
+    var target = assertLocalAsset(local);
+    try {
+      return await withTimeout(import(/* webpackIgnore: true */ target), 60000, "import_" + tag);
+    } catch (e) {
+      // A bare import() rejection used to be flattened into the generic
+      // primus_sdk_load_failed, which cost us the real cause on mobile.
+      var raw = String((e && e.message) || e || "");
+      var code = "primus_sdk_load_failed";
+      if (/unexpected token|syntaxerror|unsupported/i.test(raw)) code = "primus_sdk_bundle_syntax";
+      else if (/failed to fetch|networkerror|load failed|chunkload|timeout/i.test(raw)) code = "primus_sdk_bundle_network";
+      else if (/text\/html|mime|unexpected token '<'/i.test(raw)) code = "primus_sdk_bundle_mime";
+      primusNote("sdk import failed " + code + " :: " + raw);
+      throw primusFatal(code,
+        target + " -> " + raw + (e && e.stack ? " | stack=" + String(e.stack).slice(0, 500) : ""));
+    }
+  }
+
+  // HEAD first: it costs one round trip and catches 404 / HTML error pages /
+  // wrong MIME types before a single byte of wasm is pulled over mobile data.
+  async function probeAsset(url, kind) {
+    var resp = null;
+    try {
+      resp = await fetch(url, { method: "HEAD", cache: "no-store" });
+    } catch (e) {
+      throw primusFatal("primus_asset_unreachable", url + " -> " + (e && e.message ? e.message : e));
+    }
+    if (resp.status === 405 || resp.status === 501) {
+      try {
+        resp = await fetch(url, { method: "GET", cache: "no-store", headers: { Range: "bytes=0-0" } });
+      } catch (_) {}
+    }
+    if (!resp || resp.status >= 400) {
+      throw primusFatal("primus_asset_unavailable", url + " -> HTTP " + (resp ? resp.status : "no response"));
+    }
+    var type = String(resp.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    var size = Number(resp.headers.get("content-length") || 0);
+    if (kind === "javascript" && type && !/javascript|ecmascript/.test(type)) {
+      // A worker script with the wrong MIME type is rejected by the browser,
+      // and the failure is invisible unless we check it here.
+      throw primusFatal("primus_asset_mime", url + " served as " + type + " (workers need a JavaScript MIME type)");
+    }
+    primusNote("asset " + url + " status=" + resp.status + " type=" + type + " len=" + size);
+    return size;
+  }
+
+  // Workers are the silent failure point: prove the browser can create one from
+  // this origin *before* instantiating the shared runtime.
+  function probeWorker(url, ms) {
+    return new Promise(function (resolve) {
+      var worker = null, done = false;
+      function finish(ok, detail) {
+        if (done) return;
+        done = true;
+        try { if (worker) worker.terminate(); } catch (_) {}
+        resolve({ ok: ok, detail: detail || "" });
+      }
+      try {
+        worker = new Worker(url);
+      } catch (e) {
+        finish(false, "constructor: " + (e && e.message ? e.message : e));
+        return;
+      }
+      worker.addEventListener("error", function (ev) {
+        finish(false, "onerror: " + ((ev && ev.message) || "script blocked"));
+      });
+      // The bare worker waits for a "load" command and stays silent, so silence
+      // within the window means "script fetched and parsed".
+      setTimeout(function () { finish(true, "silent"); }, ms || 2500);
+    });
+  }
+
+  // A blob: worker inherits the document's embedder policy and never looks at
+  // the script's own headers, which sidesteps both a missing COEP and the
+  // Safari CORP bug. Cost: one extra fetch (served from cache).
+  async function makeBlobWorkerUrl(url) {
+    var resp = await fetch(url, { cache: "no-store" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    var text = await resp.text();
+    if (!text || text.charAt(0) === "<") throw new Error("not a script");
+    return URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+  }
+
+  async function prefetchWasm(onProgress) {
+    var resp = await fetch(PRIMUS_WASM_URL, { cache: "force-cache" });
+    if (!resp.ok) throw primusFatal("primus_asset_unavailable", PRIMUS_WASM_URL + " -> HTTP " + resp.status);
+    var total = Number(resp.headers.get("content-length") || 0);
+    var encoding = String(resp.headers.get("content-encoding") || "").toLowerCase();
+    // A gzip/br response advertises the COMPRESSED length but ReadableStream
+    // yields DECOMPRESSED bytes. Dividing those never reaches 100% and pins the
+    // bar at 99% while the download is still healthy. Only trust the ratio for
+    // identity-encoded responses.
+    var reportableTotal = !encoding && total > 0 ? total : 0;
+    primusEngine.wasmTotal = total;
+    primusEngine.wasmEncoding = encoding || "identity";
+
+    if (!resp.body || typeof resp.body.getReader !== "function") {
+      return await withTimeout(
+        resp.arrayBuffer(), PRIMUS_WASM_TOTAL_MS, "primus_wasm_download"
+      );
+    }
+
+    var reader = resp.body.getReader();
+    var chunks = [], received = 0;
+    var started = Date.now(), lastByte = started;
+    var stallTimer = null, totalTimer = null, watchdogReject = null;
+    var watchdog = new Promise(function (resolve, reject) { watchdogReject = reject; });
+
+    function abortAndFail(kind, detail) {
+      // Cancel releases the fetch/connection. Without this the stalled read()
+      // survives the watchdog and keeps the 99% card alive forever.
+      try { reader.cancel(new Error(kind)); } catch (_) {}
+      watchdogReject(primusFatal("primus_wasm_download_" + kind, detail));
+    }
+    function armStall() {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(function () {
+        abortAndFail("stalled",
+          "no wasm bytes for " + Math.round((Date.now() - lastByte) / 1000) + "s · " +
+          received + " / " + total + " bytes · content-encoding=" + primusEngine.wasmEncoding);
+      }, PRIMUS_WASM_STALL_MS);
+    }
+
+    armStall();
+    totalTimer = setTimeout(function () {
+      abortAndFail("timeout",
+        "wasm download exceeded " + Math.round(PRIMUS_WASM_TOTAL_MS / 1000) + "s · " +
+        received + " / " + total + " bytes · content-encoding=" + primusEngine.wasmEncoding);
+    }, PRIMUS_WASM_TOTAL_MS);
+
+    var pump = (async function () {
+      while (true) {
+        var step = await reader.read();
+        if (step.done) break;
+        chunks.push(step.value);
+        received += step.value.length;
+        lastByte = Date.now();
+        primusEngine.wasmReceived = received;
+        armStall();
+        if (onProgress) onProgress(received, reportableTotal);
+      }
+      var out = new Uint8Array(received), at = 0;
+      for (var i = 0; i < chunks.length; i++) { out.set(chunks[i], at); at += chunks[i].length; }
+      return out.buffer;
+    })();
+
+    try {
+      return await Promise.race([pump, watchdog]);
+    } finally {
+      if (stallTimer) clearTimeout(stallTimer);
+      if (totalTimer) clearTimeout(totalTimer);
+    }
+  }
+
+  // A truncated download or an HTML error page behind the proxy produces a
+  // wasm compile that never settles. Fail on the magic bytes instead.
+  function assertWasmBinary(buffer) {
+    var head = new Uint8Array(buffer, 0, Math.min(8, buffer.byteLength));
+    var magic = [0x00, 0x61, 0x73, 0x6d];
+    for (var i = 0; i < 4; i++) {
+      if (head[i] !== magic[i]) {
+        throw primusFatal("primus_asset_mime", PRIMUS_WASM_URL + " is not a wasm binary (magic " + Array.prototype.join.call(head, ",") + ")");
+      }
+    }
+    if (buffer.byteLength < 1048576) {
+      throw primusFatal("primus_asset_truncated", PRIMUS_WASM_URL + " -> only " + buffer.byteLength + " bytes");
+    }
+    primusEngine.wasmBytes = buffer.byteLength;
+  }
+
+  // Attach the global Module before the glue runs. `mainScriptUrlOrBlob` is what
+  // the pthread worker importScripts(), and `locateFile` decides both the worker
+  // URL and the wasm URL — pin both to this origin.
+  function installPrimusModule(wasmBinary) {
+    var M = window.Module || (window.Module = {});
+    M.__primusAssetBase = PRIMUS_BASE;
+    M.locateFile = function (path, prefix) {
+      if (typeof path !== "string") return path;
+      // Compat layer wins: Emscripten's PThread.allocateUnusedWorker resolves
+      // the worker URL through locateFile("client_plugin.worker.js"), so
+      // returning the blob here moves the whole thread pool off the header path.
+      // Mirror the value onto __primusWorkerCompatUrl so primus_zk.js (which
+      // re-installs its own locateFile when injected) keeps the same decision
+      // instead of restoring the plain URL and reintroducing the mobile hang.
+      if (primusWorkerCompatUrl && path === "client_plugin.worker.js") {
+        M.__primusWorkerCompatUrl = primusWorkerCompatUrl;
+        return primusWorkerCompatUrl;
+      }
+      if (/^(https?:)?\/\//i.test(path) || path.charAt(0) === "/") return path;
+      return (prefix && prefix.indexOf("/static/") === 0 ? prefix : PRIMUS_BASE) + path;
+    };
+    M.mainScriptUrlOrBlob = PRIMUS_GLUE_URL;
+    // Never leave a stale binary behind: Emscripten disables
+    // WebAssembly.instantiateStreaming whenever Module.wasmBinary is present,
+    // which forces a full 4.8 MB ArrayBuffer compile on the main thread. That
+    // double allocation is the low-end mobile OOM path we must avoid.
+    if (wasmBinary) M.wasmBinary = wasmBinary;
+    else if (Object.prototype.hasOwnProperty.call(M, "wasmBinary")) delete M.wasmBinary;
+    M.print = function (msg) { console.log("[Primus] " + msg); };
+    M.printErr = function (msg) {
+      var text = String(msg || "");
+      if (!text) return;
+      primusEngine.lastError = text.slice(0, 400);
+      var low = text.toLowerCase();
+      // Emscripten logs streaming failures before it falls back. A fallback is
+      // recoverable, so record it but never treat it as fatal on its own.
+      if (low.indexOf("wasm streaming compile failed") >= 0) {
+        primusEngine.streamReason = text.slice(0, 300);
+      }
+      if (low.indexOf("falling back to arraybuffer") >= 0) {
+        primusEngine.streamFallback = true;
+        primusEngine.compileMode = "arraybuffer_fallback";
+      }
+      if (/out of memory|memory access|allocation failed|rangeerror|\boom\b/.test(low)) {
+        primusEngine.oomReason = text.slice(0, 300);
+      }
+      if (/compileerror|compile failed|instantiate.*failed|webassembly.*invalid/.test(low)) {
+        primusEngine.compileReason = text.slice(0, 300);
+      }
+      console.error("[Primus] " + text);
+    };
+    M.onAbort = function (what) {
+      primusEngine.lastError = "abort: " + String(what || "");
+      // An abort is definitive: wasm instantiation failed (often out of memory
+      // on mobile). Treat it as fatal at once instead of polling until 180 s.
+      primusEngine.abortReason = String(what || "abort");
+      console.error("[Primus] abort: " + what);
+    };
+    return M;
+  }
+
+  function injectClassicScript(src) {
+    var url = assertLocalAsset(src);
+    return new Promise(function (resolve, reject) {
+      var existing = document.querySelector('script[data-primus-asset="' + url + '"]');
+      if (existing && existing.dataset.loaded === "1") { resolve(); return; }
+      var el = document.createElement("script");
+      el.src = url;
+      el.async = false;
+      el.setAttribute("data-primus-asset", url);
+      var timer = setTimeout(function () {
+        el.remove();
+        reject(primusFatal("primus_script_timeout", url));
+      }, 60000);
+      el.onload = function () {
+        clearTimeout(timer);
+        el.dataset.loaded = "1";
+        resolve();
+      };
+      el.onerror = function (ev) {
+        clearTimeout(timer);
+        el.remove();
+        reject(primusFatal("primus_script_error", url + " -> " + ((ev && ev.message) || "load error")));
+      };
+      document.head.appendChild(el);
+    });
+  }
+
+  // Emscripten's pthread pool has no onerror wired up: a worker that fails to
+  // fetch its glue leaves the run dependency pending forever. Adopt every worker
+  // it spawns and surface the failure.
+  function watchPthreadWorkers() {
+    var M = window.Module;
+    var P = M && M.PThread;
+    if (!P || !P.unusedWorkers || !P.unusedWorkers.length) return;
+    for (var i = 0; i < P.unusedWorkers.length; i++) {
+      var w = P.unusedWorkers[i];
+      if (!w || w.__vrWatched) continue;
+      w.__vrWatched = true;
+      (function (worker) {
+        worker.addEventListener("error", function (ev) {
+          primusEngine.workerError = (ev && ev.message) || "worker_script_error";
+          console.error("[Primus] pthread worker failed: " + primusEngine.workerError);
+        });
+        worker.addEventListener("messageerror", function () {
+          primusEngine.workerError = "worker_message_error";
+        });
+      })(w);
+    }
+  }
+
+  async function loadPageCoreRuntime() {
+    var env = primusEnv();
+    primusNote("env " + JSON.stringify(env));
+
+    if (!env.wasm) throw primusFatal("primus_sdk_load_failed", "WebAssembly is unavailable in this browser");
+    if (!env.workers) throw primusFatal("primus_sdk_load_failed", "Web Workers are unavailable in this browser");
+    if (!env.secure) throw primusFatal("primus_sdk_isolation_required", "page is not a secure context: " + env.href);
+    if (!env.sab || !env.isolated) {
+      // The engine is built with pthreads: it needs a shared memory buffer, which
+      // browsers only expose to cross-origin isolated documents (COOP + COEP).
+      throw primusFatal("primus_sdk_isolation_required",
+        "crossOriginIsolated=" + env.isolated + " SharedArrayBuffer=" + env.sab + " on " + env.href);
+    }
+
+    primusEngine.stage = "preflight";
+    await probeAsset(PRIMUS_INIT_URL, "javascript");
+    await probeAsset(PRIMUS_GLUE_URL, "javascript");
+    await probeAsset(PRIMUS_WORKER_URL, "javascript");
+    await probeAsset(PRIMUS_WASM_URL, "wasm");
+
+    var workerProbe = await probeWorker(PRIMUS_WORKER_URL, 3000);
+    primusNote("worker probe " + JSON.stringify(workerProbe));
+    if (!workerProbe.ok && PRIMUS_COMPAT_MODE !== "off" && (isMobileDevice() || PRIMUS_COMPAT_MODE === "force")) {
+      // The direct worker was refused — typically a worker script without COEP,
+      // or the Safari CORP bug. Mobile switches to a blob worker: same pthread
+      // wasm, only a different way of creating the worker, so there is no need
+      // to wait for a single-threaded build from PrimusLabs.
+      primusEngine.stage = "worker_compat";
+      setStatus(document.getElementById("issueResult"), true,
+        "Enabling compatibility mode",
+        "This browser blocked the standard proving threads; switching to the compatibility path.");
+      try {
+        primusWorkerCompatUrl = await makeBlobWorkerUrl(PRIMUS_WORKER_URL);
+        primusWorkerCompatUsed = true;
+        var compatProbe = await probeWorker(primusWorkerCompatUrl, 3000);
+        primusNote("worker compat probe " + JSON.stringify(compatProbe));
+        if (!compatProbe.ok) {
+          throw primusFatal("primus_worker_failed",
+            "direct: " + workerProbe.detail + " · blob: " + compatProbe.detail);
+        }
+        workerProbe = compatProbe;
+      } catch (e) {
+        if (e && e.primusDetail) throw e;
+        throw primusFatal("primus_worker_failed",
+          "direct: " + workerProbe.detail + " · blob fallback: " +
+          (e && e.message ? e.message : e));
+      }
+    }
+    if (!workerProbe.ok) {
+      throw primusFatal("primus_worker_failed", "cannot start a worker from this page: " + workerProbe.detail);
+    }
+
+    var $result = document.getElementById("issueResult");
+    // Streaming first. With Module.wasmBinary absent, Emscripten's own boot
+    // path calls WebAssembly.instantiateStreaming() (incremental compile, no
+    // second full-size JS buffer) and falls back to ArrayBuffer instantiation
+    // on its own. Keeping a prefetched binary would silently disable that.
+    var canStream = typeof WebAssembly.instantiateStreaming === "function";
+    var wasm = null;
+    if (canStream) {
+      primusEngine.stage = "boot_streaming";
+      primusEngine.compileMode = "streaming";
+      primusNote("engine boot mode streaming (no wasmBinary)");
+      setStatus($result, true, "Preparing the local proving engine",
+        "Streaming and compiling the engine in the browser. This happens once per device.");
+    } else {
+      primusEngine.stage = "download";
+      primusEngine.compileMode = "arraybuffer";
+      primusNote("engine boot mode arraybuffer (instantiateStreaming unavailable)");
+      try {
+        wasm = await prefetchWasm(function (got, total) {
+          var pct = total ? Math.min(99, Math.round((got / total) * 100)) : 0;
+          setStatus($result, true, "Preparing the local proving engine",
+            total
+              ? "Downloading " + (got / 1048576).toFixed(1) + " / " + (total / 1048576).toFixed(1) + " MB (" + pct + "%). This happens once per device."
+              : "Downloading the proving engine (" + (got / 1048576).toFixed(1) + " MB). This happens once per device.");
+        });
+      } catch (e) {
+        if (e && e.primusDetail) throw e;
+        throw primusFatal("primus_asset_unreachable", PRIMUS_WASM_URL + " -> " + (e && e.message ? e.message : e));
+      }
+      assertWasmBinary(wasm);
+    }
+
+    primusEngine.stage = "boot";
+    // primus_zk.js defines the primusZktlsInit global that the SDK calls internally.
+    installPrimusModule(null);
+    await injectClassicScript(PRIMUS_INIT_URL);
+    // primus_zk.js re-arms locateFile/mainScriptUrlOrBlob; ours must win again.
+    installPrimusModule(wasm);
+    await injectClassicScript(PRIMUS_GLUE_URL);
+  }
+
+  // The glue's onload only means the code was parsed. `calledRun` flips true after
+  // the wasm is instantiated *and* all four pthread workers have loaded, so poll it
+  // and never call wasm exports by hand.
+  async function waitForAlgorithmReady(limit) {
+    var budget = limit || PRIMUS_BOOT_TIMEOUT_MS;
+    var start = Date.now();
+    var $result = document.getElementById("issueResult");
+    var lastNote = 0;
+    while (true) {
+      var M = window.Module;
+      watchPthreadWorkers();
+      if (M && M.calledRun === true && M.asm &&
+          typeof M.asm.callAlgorithm === "function" &&
+          typeof window.Module_callAlgorithm === "function" &&
+          typeof window.primusZktlsInit === "function") {
+        primusEngine.stage = "ready";
+        return M;
+      }
+      if (primusEngine.oomReason) {
+        throw primusFatal("primus_engine_oom",
+          "the device ran out of memory: " + primusEngine.oomReason + " · " + primusSnapshot());
+      }
+      if (primusEngine.compileReason) {
+        throw primusFatal("primus_wasm_compile_failed",
+          "compilation failed: " + primusEngine.compileReason + " · " + primusSnapshot());
+      }
+      if (primusEngine.abortReason) {
+        throw primusFatal("primus_engine_aborted",
+          "the proving engine aborted: " + primusEngine.abortReason + " · " + primusSnapshot());
+      }
+      if (primusEngine.workerError) {
+        throw primusFatal("primus_worker_failed", "a proving thread failed: " + primusEngine.workerError);
+      }
+      var elapsed = Date.now() - start;
+      if (elapsed - lastNote > 4000) {
+        lastNote = elapsed;
+        var secs = Math.round(elapsed / 1000);
+        setStatus($result, true, "Starting the local proving engine",
+          primusEngine.wasmBytes
+            ? "Compiling and starting " + (navigator.hardwareConcurrency || 4) + " proving threads · " + secs + "s. Please keep this page in the foreground."
+            : "Preparing the engine · " + secs + "s. Please keep this page in the foreground.");
+      }
+      if (elapsed > budget) {
+        throw primusFatal("primus_engine_timeout",
+          "engine not ready after " + Math.round(elapsed / 1000) + "s · " + primusSnapshot());
+      }
+      await new Promise(function (resolve) { setTimeout(resolve, 150); });
+    }
+  }
+
+  function pageCoreRequestFrom(challenge) {
+    var pc = challenge && challenge.page_core;
+    if (!pc || !pc.request || !pc.responseResolves || !pc.responseResolves.length) {
+      throw new Error("primus_page_core_not_configured");
+    }
+    return pc;
+  }
+
+  async function runMockIssue($result, force) {
+    // Hard gate: in live mode the demo backdoor is unreachable from the UI. Never
+    // let force=1 (or the plain mock endpoint) issue a credential while real
+    // verification is active — the server enforces the same rule via ENVIRONMENT.
+    if (primusCfg.enabled) {
+      throw new Error("mock_disabled_in_live_mode");
+    }
+    // force=1 is an explicit demo-only bypass, allowing a Tier A8 mock credential to be issued even
+    // when PRIMUS_ENABLED=true / ENABLE_MOCK_DEMO=false. The server still gates it behind ALLOW_MOCK.
+    var path = force ? "/api/v1/demo/issue-a8?force=1" : "/api/v1/demo/issue-a8";
+    var issued = await api(path, { method: "POST" });
+    var detail = "Credential ID " + (issued.credential_id || "—") +
+      " · " + (issued.tier || "A8") +
+      " · valid until " + String(issued.expires_at || "").slice(0, 10);
+    setStatus($result, true, "Credential generated. Proceed to the verification page. Credential ID: " + (issued.credential_id || "—"), detail);
+    try { sessionStorage.setItem("vr_last_credential_id", issued.credential_id || ""); } catch (_) {}
+    showDoorPass(issued.credential_id, issued.tier);
+    await loadMe();
+    return issued;
+  }
+
+  /* ---------------- Door Pass (offline verification QR) ----------------
+     The QR carries the verification deep link only:
+       https://<origin>/verify?c=<credential uuid>
+     It is not a signed presentation: a KB-JWT must be minted against a fresh
+     one-time challenge on the holder's device, which is exactly what stops a
+     screenshot from passing. The steward's device therefore only needs to read
+     the credential id and render its public status.
+  ------------------------------------------------------------------------ */
+  function doorPassUrl(credentialId) {
+    return location.origin + "/verify?c=" + encodeURIComponent(String(credentialId || ""));
+  }
+
+  // Paint the QR onto a canvas with explicit device pixels. An SVG injected via
+  // innerHTML can collapse to zero size inside a flex child on mobile WebKit,
+  // which used to leave the white .bg-white box empty even though the matrix was
+  // correct. A canvas with explicit width/height attributes is immune to that,
+  // needs no layout pass, and only depends on VRQR.encode (present in every
+  // version of the library), so stale cached copies cannot break it.
+  function drawDoorPassQr(holder, url) {
+    if (!window.VRQR || typeof window.VRQR.encode !== "function") return false;
+    var qr = window.VRQR.encode(url, { ec: "M" });
+    var quiet = 2;
+    var modules = qr.size + quiet * 2;
+    var dpr = Math.min(window.devicePixelRatio || 1, 3);
+    var px = Math.round(160 * dpr);
+    var canvas = document.createElement("canvas");
+    canvas.width = px;
+    canvas.height = px;
+    canvas.style.width = "100%";
+    canvas.style.height = "100%";
+    canvas.style.display = "block";
+    var ctx = canvas.getContext ? canvas.getContext("2d") : null;
+    if (!ctx) return false;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, px, px);
+    ctx.fillStyle = "#0b0b0d";
+    var cell = px / modules;
+    for (var y = 0; y < qr.size; y++) {
+      for (var x = 0; x < qr.size; x++) {
+        if (qr.data[y * qr.size + x]) {
+          ctx.fillRect(Math.floor((x + quiet) * cell), Math.floor((y + quiet) * cell),
+            Math.ceil(cell), Math.ceil(cell));
+        }
+      }
+    }
+    holder.innerHTML = "";
+    holder.appendChild(canvas);
+    return !!canvas.width;
+  }
+
+  function showDoorPass(credentialId, tier) {
+    var card = document.getElementById("doorPass");
+    var holder = document.getElementById("doorPassQr");
+    var statusLine = document.getElementById("doorPassStatus");
+    if (!card || !holder) return;
+    if (!credentialId) { card.classList.add("hidden"); return; }
+
+    if (statusLine) statusLine.textContent = "";
+    var passUrl = doorPassUrl(credentialId);
+    var drew = false;
+    try {
+      drew = drawDoorPassQr(holder, passUrl);
+    } catch (err) {
+      console.error("[Vetted Room] door pass canvas QR failed", err);
+    }
+    if (!drew) {
+      console.error("[Vetted Room] door pass renderer unavailable (VRQR missing or encode failed)");
+    }
+    // Confirm real pixels landed: canvas must be present with a non-zero size.
+    var canvas = holder.querySelector("canvas");
+    drew = drew && !!canvas && canvas.width > 0;
+    card.classList.remove("hidden");
+    if (!drew) {
+      // Last-resort fallback: never leave a blank white box. Show the link as
+      // selectable text plus the copy button, and record why for /diag.
+      holder.textContent = "QR unavailable - use Copy link";
+      holder.classList.remove("p-2");
+      holder.classList.add("items-center", "justify-center", "text-center",
+        "text-[10px]", "leading-tight", "text-zinc-500");
+      holder.style.display = "flex";
+      if (statusLine) {
+        statusLine.textContent = "Verification link: " + passUrl;
+      }
+      try { sessionStorage.setItem("vr_doorpass_render", "failed"); } catch (_) {}
+    } else {
+      try { sessionStorage.setItem("vr_doorpass_render", "ok-canvas"); } catch (_) {}
+    }
+
+    var tierNode = document.getElementById("doorPassTier");
+    if (tierNode) tierNode.textContent = "Tier " + (tier || "A8");
+    var idNode = document.getElementById("doorPassId");
+    if (idNode) idNode.textContent = "ID " + credentialId;
+    var copyBtn = document.getElementById("btnDoorPassCopy");
+    if (copyBtn) copyBtn.setAttribute("data-url", doorPassUrl(credentialId));
+
+    try {
+      sessionStorage.setItem("vr_last_credential_id", String(credentialId));
+      sessionStorage.setItem("vr_last_credential_tier", tier || "A8");
+    } catch (_) {}
+  }
+
+  function primusAddition(challenge) {
+    return JSON.stringify({
+      vr_session_id: challenge.session_id,
+      vr_user_id: String(myId || ""),
+      vr_nonce: challenge.nonce
+    });
+  }
+
+  async function runExtensionProof(challenge) {
+    var mod;
+    try {
+      mod = await loadPrimusSdk(null, "extension");
+    } catch (e) {
+      userAlert("SDK error: load extension sdk -> " + (e && e.message ? e.message : String(e)));
+      throw e;
+    }
+    var SDK = mod.PrimusZKTLS || (mod.default && mod.default.PrimusZKTLS) || mod.default;
+    if (!SDK) {
+      var exported = mod && typeof mod === "object" ? Object.keys(mod).join(",") : "none";
+      primusNote("extension bundle exports: " + exported);
+      throw primusFatal("primus_sdk_export_missing",
+        "PrimusZKTLS missing; exports=" + exported);
+    }
+
+    var zk;
+    try {
+      zk = new SDK();
+    } catch (e) {
+      userAlert("SDK error: new PrimusZKTLS -> " + (e && e.message ? e.message : String(e)));
+      throw e;
+    }
+    var initOptions = { platform: challenge.platform, env: primusCfg.env || "production" };
+    if (challenge.platform === "android") initOptions.openAndroidApp = true;
+    try {
+      await zk.init(challenge.app_id, "", initOptions);
+    } catch (e) {
+      userAlert("SDK error: init -> " + (e && e.message ? e.message : String(e)));
+      throw e;
+    }
+
+    var request;
+    try {
+      request = zk.generateRequestParams(challenge.template_id, challenge.user_address);
+      request.setAdditionParams(primusAddition(challenge));
+      request.setAttMode({
+        algorithmType: challenge.att_mode || "proxytls",
+        resultType: challenge.result_type || "plain"
+      });
+      if (challenge.platform === "pc") request.setCloseDataSourceOnProofComplete(true);
+    } catch (e) {
+      userAlert("SDK error: generateRequestParams -> " + (e && e.message ? e.message : String(e)));
+      throw e;
+    }
+
+    setStatus(document.getElementById("issueResult"), true, "Requesting node signature", "The server signs the verification request with the application key.");
+    var signed = await api("/api/v1/primus/sign", {
+      method: "POST",
+      body: JSON.stringify({
+        session_id: challenge.session_id,
+        nonce: challenge.nonce,
+        sign_params: request.toJsonString(),
+        sdk: "extension"
+      })
+    });
+    setStatus(document.getElementById("issueResult"), true, "Authorize bank sign-in in the extension popup", "Generating the zkTLS proof. Please keep this page open.");
+    try {
+      return await zk.startAttestation(signed.signed_request);
+    } catch (e) {
+      userAlert("SDK error: startAttestation -> " + (e && e.message ? e.message : String(e)));
+      throw e;
+    }
+  }
+
+  async function loadPageCoreSdk() {
+    setStatus(document.getElementById("issueResult"), true,
+      "Loading the local zero-knowledge proving component",
+      "The proving engine is downloaded once (about 4.8 MB) and then stays cached on this device.");
+    try {
+      await loadPageCoreRuntime();
+      await waitForAlgorithmReady(PRIMUS_BOOT_TIMEOUT_MS);
+      // The bundle import MUST be inside this guard. Previously it sat after
+      // the catch, so any import failure bypassed diagnostics entirely and
+      // surfaced as a bare "Verification component failed to load".
+      // Always load the local bundle; ignore stale remote URLs from config.
+      return await loadPrimusSdk(PRIMUS_LOCAL_PAGE_CORE_SDK, "page_core");
+    } catch (e) {
+      var code = (e && e.message) || "primus_sdk_load_failed";
+      var detail = (e && e.primusDetail) || "";
+      rememberPrimusDiag(code, e);
+      setStatus(document.getElementById("issueResult"), false,
+        "Live verification could not start on this device",
+        "Failure " + code + ". Open /diag on this device and copy the report for the full stack.");
+      var wrapped = new Error(code);
+      wrapped.primusDetail = detail + (e && e.stack ? " | stack=" + String(e.stack).slice(0, 500) : "");
+      throw wrapped;
+    }
+  }
+
+  async function runPageCoreProof(challenge) {
+    var pc = pageCoreRequestFrom(challenge);
+    var mod;
+    try {
+      mod = await withTimeout(loadPageCoreSdk(), 240000, "page_core_bootstrap");
+    } catch (e) {
+      // loadPageCoreSdk already turned the failure into a member-facing card.
+      if (!(e && e.primusDetail)) {
+        userAlert("SDK error: loadPageCoreSdk -> " + (e && e.message ? e.message : String(e)));
+      }
+      throw e;
+    }
+    var SDK = mod.PrimusPageCoreTLS || (mod.default && mod.default.PrimusPageCoreTLS);
+    if (!SDK) {
+      var exported = mod && typeof mod === "object" ? Object.keys(mod).join(",") : "none";
+      primusNote("page-core bundle exports: " + exported);
+      throw primusFatal("primus_sdk_export_missing",
+        "PrimusPageCoreTLS missing; exports=" + exported);
+    }
+
+    var zk;
+    try {
+      zk = new SDK();
+    } catch (e) {
+      userAlert("SDK error: new PrimusPageCoreTLS -> " + (e && e.message ? e.message : String(e)));
+      throw e;
+    }
+    // Module was already attached through the official chain in loadPageCoreRuntime(); no takeover here.
+    // In official v0.2.1 the init signature is init(appId, appSecret); the third options argument
+    // selects android/ios in versions that support platform choice, and is safely ignored by older ones.
+    // appSecret is never delivered to the page, so an empty string is always passed.
+    var initArgs = [challenge.app_id, ""];
+    if (challenge.platform === "android" || challenge.platform === "ios") {
+      initArgs.push({ platform: challenge.platform });
+    }
+    try {
+      await zk.init.apply(zk, initArgs);
+    } catch (e) {
+      userAlert("SDK error: init -> " + (e && e.message ? e.message : String(e)));
+      throw e;
+    }
+
+    var request;
+    try {
+      request = zk.generateRequestParams(
+        pc.request, pc.responseResolves, challenge.user_address
+      );
+      request.setAdditionParams(primusAddition(challenge));
+      request.setAttMode({
+        algorithmType: challenge.att_mode || "proxytls",
+        resultType: challenge.result_type || "plain"
+      });
+    } catch (e) {
+      userAlert("SDK error: generateRequestParams -> " + (e && e.message ? e.message : String(e)));
+      throw e;
+    }
+
+    setStatus(document.getElementById("issueResult"), true, "Requesting node signature", "The server signs the verification request with the application key.");
+    var signed = await api("/api/v1/primus/sign", {
+      method: "POST",
+      body: JSON.stringify({
+        session_id: challenge.session_id,
+        nonce: challenge.nonce,
+        sign_params: request.toJsonString(),
+        sdk: "page-core"
+      })
+    });
+    setStatus(document.getElementById("issueResult"), true, "Authorize bank sign-in in the verification window", "Generating the zkTLS proof. Please keep this page open.");
+    // Mobile proof generation must never spin forever. A hard 60s wall-clock
+    // budget ends the wait with an explicit, retryable message instead of a
+    // silent spinner. The underlying SDK call cannot be cancelled, so we race
+    // it: if it settles later the result is discarded (no duplicate issuance).
+    try {
+      return await new Promise(function (resolve, reject) {
+        var settled = false;
+        var timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          var err = new Error("network_timeout");
+          err.code = "network_timeout";
+          reject(err);
+        }, 60000);
+        Promise.resolve(zk.startAttestation(signed.signed_request)).then(
+          function (value) { if (!settled) { settled = true; clearTimeout(timer); resolve(value); } },
+          function (e) { if (!settled) { settled = true; clearTimeout(timer); reject(e); } }
+        );
+      });
+    } catch (e) {
+      if (e && e.code === "network_timeout") throw e;
+      userAlert("SDK error: startAttestation -> " + (e && e.message ? e.message : String(e)));
+      throw e;
+    }
+  }
+
+  async function runPrimusVerification($result) {
+    var platform = detectPlatform();
+    var proceed = async function () {
+      setStatus($result, true, "Preparing the verification session", "About to launch PrimusLabs zkTLS verification.");
+      var challenge = await api("/api/v1/primus/challenge", {
+        method: "POST", body: JSON.stringify({ platform: platform })
+      });
+      if (platform !== "pc" && !challenge.page_core) {
+        throw new Error("primus_page_core_not_configured");
+      }
+      setStatus($result, true, "Loading verification components", "First load may take a few seconds. Please keep this page open.");
+
+      var attestation;
+      if (platform === "pc") {
+        attestation = await runExtensionProof(challenge);
+      } else {
+        attestation = await runPageCoreProof(challenge);
+      }
+      if (!attestation || !attestation.signatures || !attestation.signatures.length) {
+        throw new Error("primus_verification_failed");
+      }
+
+      setStatus($result, true, "Validating the asset proof", "Checking the signature and threshold; issuing a Tier A8 credential.");
+      var issued = await api("/api/v1/verify/callback", {
+        method: "POST",
+        body: JSON.stringify({
+          session_id: challenge.session_id,
+          nonce: challenge.nonce,
+          attestation: attestation
+        })
+      });
+      var detail = "Credential ID " + (issued.credential_id || "—") +
+        " · Tier A8 · independently verifiable";
+      setStatus($result, true, "Verification passed — Tier A8 credential issued", detail);
+      try { sessionStorage.setItem("vr_last_credential_id", issued.credential_id || ""); } catch (_) {}
+      showDoorPass(issued.credential_id, "A8");
+      await loadMe();
+    };
+
+    if (platform !== "pc" || !extensionLikelyInstalled()) {
+      openPrimusGuide(platform, proceed);
+      return;
+    }
+    await proceed();
+  }
+
+  document.getElementById("btnIssue").addEventListener("click", async function () {
+    var btn = this;
+    btn.disabled = true;
+    document.getElementById("btnIssueRetry").style.display = "none";
+    spin(document.getElementById("issueSpinner"), true);
+    var $result = document.getElementById("issueResult");
+    clearStatus($result);
+    try {
+      if (primusCfg.enabled) await runPrimusVerification($result);
+      else await runMockIssue($result);
+    } catch (err) {
+      if (err && err.code === "network_timeout") {
+        // Keep the retry affordance next to the message; do not surface a raw
+        // SDK alert for a condition we deliberately turned into a clean timeout.
+        setStatus($result, false, "Network timeout, please try again", "The verification engine did not answer within 60 seconds. Check your connection and retry.");
+        document.getElementById("btnIssueRetry").style.display = "block";
+      } else {
+        // Diagnostic build: surface any escaped exception on screen for easier mobile debugging.
+        userAlert("SDK error: " + (err && err.message ? err.message : String(err)));
+        setStatus($result, false, primusCfg.enabled ? "Asset verification failed" : "Credential issuance failed", humanError(err));
+      }
+    } finally {
+      btn.disabled = false;
+      spin(document.getElementById("issueSpinner"), false);
+    }
+  });
+
+  document.getElementById("btnIssueRetry").addEventListener("click", function () {
+    document.getElementById("btnIssue").click();
+  });
+
+  // Demo only: bypass Primus / Page Core and call the mock issuance endpoint directly.
+  document.getElementById("btnMockIssue").addEventListener("click", async function () {
+    var btn = this;
+    var original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Generating demo credential…";
+    var $result = document.getElementById("issueResult");
+    clearStatus($result);
+    setStatus($result, true, "Generating demo credential", "Skipping zkTLS and calling /api/v1/demo/issue-a8?force=1 directly.");
+    try {
+      await runMockIssue($result, true);
+    } catch (err) {
+      userAlert("Mock issuance failed: " + (err && err.message ? err.message : String(err)));
+      setStatus($result, false, "Demo credential could not be generated", humanError(err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  });
+
+  // Door Pass: hide / copy link
+  document.getElementById("btnDoorPassHide").addEventListener("click", function () {
+    document.getElementById("doorPass").classList.add("hidden");
+  });
+
+  document.getElementById("btnDoorPassCopy").addEventListener("click", async function () {
+    var url = this.getAttribute("data-url") || "";
+    var statusLine = document.getElementById("doorPassStatus");
+    if (!url) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        throw new Error("clipboard_unavailable");
+      }
+      if (statusLine) statusLine.textContent = "Verification link copied.";
+    } catch (err) {
+      // Clipboard needs a secure context; fall back to selecting the link text.
+      if (statusLine) statusLine.textContent = url;
+    }
+  });
+
+  document.getElementById("primusGuideX").addEventListener("click", closePrimusGuide);  document.getElementById("primusGuideCancel").addEventListener("click", closePrimusGuide);
+  $primusGuide.addEventListener("click", function (e) {
+    if (e.target === $primusGuide) closePrimusGuide();
+  });
+  document.getElementById("primusGuideContinue").addEventListener("click", function () {
+    var action = primusGuideAction;
+    closePrimusGuide();
+    if (action) {
+      try {
+        var pending = action();
+        if (pending && typeof pending.catch === "function") {
+          pending.catch(function (e) {
+            userAlert("SDK error: " + (e && e.message ? e.message : String(e)));
+          });
+        }
+      } catch (e) {
+        userAlert("SDK error: " + (e && e.message ? e.message : String(e)));
+      }
+    }
+  });
+
+  document.addEventListener("click", async function (e) {
+    var target = e.target.closest("[data-request-target],[data-approve],[data-close],[data-chat]");
+    if (!target) return;
+
+    if (target.hasAttribute("data-chat")) {
+      openChat(target.getAttribute("data-chat"), target.getAttribute("data-peer"));
+      return;
+    }
+
+    target.disabled = true;
+    try {
+      if (target.hasAttribute("data-request-target")) {
+        var id = target.getAttribute("data-request-target");
+        await api("/api/v1/connection/request", {
+          method: "POST", body: JSON.stringify({ target_id: id })
+        });
+        setStatus($memberStatus, true, "Connection request sent", "Awaiting the other party's response. You can check its status under Connections.");
+        if (loaded.conn) loadConnections();
+      } else if (target.hasAttribute("data-approve")) {
+        await api("/api/v1/connection/requests/" + target.getAttribute("data-approve") + "/approve", { method: "POST" });
+        await loadConnections();
+      } else if (target.hasAttribute("data-close")) {
+        await api("/api/v1/connection/requests/" + target.getAttribute("data-close") + "/decline", { method: "POST" });
+        await loadIncoming();
+      }
+    } catch (err) {
+      setStatus($memberStatus, false, "Action failed", humanError(err));
+    } finally {
+      if (target.isConnected) target.disabled = false;
+    }
+  });
+
+  /* ---------------- Boot (V2.0 shell fallback + error isolation) ---------------- */
+  async function boot() {
+    if (!token()) { showGate(MSG_SESSION_REQUIRED); return; }
+
+    // Render the app shell first — never leave a blank screen because a later endpoint fails.
+    showApp();
+
+    // Settle a returned Dodo payment before the identity card is rendered.
+    confirmReturnedPayment();
+
+    try {
+      await loadMe();
+    } catch (err) {
+      if (err.message === "invalid_session") { showGate(MSG_SESSION_TIMEOUT); return; }
+      document.getElementById("meEmail").textContent = "Identity details are temporarily unavailable";
+      document.getElementById("headerTier").textContent = "—";
+    }
+
+    // Read the Primus flag. A transient config failure must never lock the UI:
+    // keep the gold, clickable button so demo issuance can still be attempted.
+    var label = document.getElementById("btnIssueLabel");
+    var hint = document.getElementById("primusHint");
+    var issueBtn = document.getElementById("btnIssue");
+    var mockBtn = document.getElementById("btnMockIssue");
+    var mockNote = document.getElementById("mockIssueNote");
+    try {
+      primusCfg = await api("/api/v1/primus/config");
+      if (primusCfg.enabled) {
+        label.textContent = "Verify Tier";
+        hint.textContent = "Verified by PrimusLabs zkTLS. Please authorize account login in the popup.";
+      } else if (primusCfg.mock_enabled) {
+        label.textContent = "Generate / Present Credential (Demo)";
+        hint.textContent = "Offline demo mode · switches to live asset verification automatically once production is connected";
+      } else {
+        // API answered but both channels are off. Most common cause: the
+        // production hard gate. ENVIRONMENT / PADDLE_ENVIRONMENT = production
+        // forces mock_channel_enabled() False even when both mock switches are
+        // true in .env. Surface it instead of a dead-end "contact admin".
+        label.textContent = "Asset Verification Unavailable";
+        hint.textContent = "Server reports both channels disabled. Check ENVIRONMENT / PADDLE_ENVIRONMENT on the server.";
+        issueBtn.disabled = true;
+        setStatus(document.getElementById("issueResult"), false,
+          "Asset verification is disabled on the server",
+          "GET /api/v1/primus/config returned enabled=false and mock_enabled=false. " +
+          "If ENABLE_MOCK_DEMO / ALLOW_MOCK are true, the production hard gate " +
+          "(ENVIRONMENT or PADDLE_ENVIRONMENT = production) is forcing Mock off. " +
+          "Run scripts/mock_mode_switch.py status on the server.");
+      }
+      // One switch to close the demo channel: hide the bypass button entirely
+      // instead of letting the member click it and hit a 404.
+      // When live verification is enabled there is NO place for a force-1 bypass:
+      // hide it even if a stale mock flag is left on, so the production flow can
+      // never depend on (or silently fall back to) the demo backdoor.
+      if (primusCfg.enabled || !primusCfg.mock_enabled) {
+        if (mockBtn) {
+          mockBtn.classList.add("hidden");
+          mockBtn.disabled = true;
+        }
+        if (mockNote) mockNote.classList.add("hidden");
+      }
+    } catch (err) {
+      // Config fetch failed (network blip / 5xx / expired session). Never
+      // silently relabel to "unavailable": keep the gold button clickable and
+      // attempt the local demo path, with an explicit diagnostic on screen.
+      primusCfg = { enabled: false, config_error: true };
+      label.textContent = "Verify Tier (Retry)";
+      hint.textContent = "Could not read server configuration. Tap to retry demo issuance.";
+      setStatus(document.getElementById("issueResult"), false,
+        "Server configuration check failed",
+        "GET /api/v1/primus/config failed: " +
+        (err && err.message ? err.message : "unknown error") +
+        ". The button stays active - tap it to retry. Open /diag for details.");
+    }
+
+    // Restore the Door Pass for the most recent credential issued in this tab.
+    try {
+      var lastId = sessionStorage.getItem("vr_last_credential_id");
+      var lastTier = sessionStorage.getItem("vr_last_credential_tier") || "A8";
+      if (lastId) showDoorPass(lastId, lastTier);
+    } catch (_) {}
+
+    switchTab("me");
+
+    loaded.conn = true;
+    try {
+      await loadConnections();
+    } catch (err) {
+      if (err.message === "invalid_session") showGate(MSG_SESSION_TIMEOUT);
+      // All other errors are silent: the Connections tab can be retried manually later.
+    }
+  }
+
+  $retryGate.addEventListener("click", async function () {
+    spin($gateSpinner, true);
+    clearStatus($gateStatus);
+    try { await boot(); } catch (_) {}
+    spin($gateSpinner, false);
+  });
+
+  boot();
+})();
+</script>
+<script>
+(function () {
+  "use strict";
+  try {
+    var p = new URLSearchParams(location.search);
+    if (p.get("payment") !== "success" && p.get("status") !== "success" &&
+        !p.get("checkout_id") && !p.get("_ptxn") && !p.get("signature")) return;
+    // Ask the server to re-check Paddle directly. The browser sends no status
+    // and no amount; only Paddle's own API can settle a pending order.
+    (function () {
+      var t = sessionStorage.getItem("vr_session_token");
+      if (!t) return;
+      fetch("/api/v1/billing/reconcile", {
+        method: "POST",
+        headers: {
+          "Authorization": "Bearer " + t,
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        body: "{}"
+      }).catch(function () {});
+    })();
+    var box = document.createElement("div");
+    box.setAttribute("role", "status");
+    box.textContent = "Payment received. Your order is confirmed by the billing webhook.";
+    box.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;padding:12px 20px;border-radius:9999px;background:#1a1712;border:1px solid #c8a45f;color:#f3dfb4;font:14px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.45);max-width:90vw;text-align:center";
+    document.body.appendChild(box);
+    setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, 12000);
+  } catch (_) {}
+})();
+</script>
+</body>
+</html>

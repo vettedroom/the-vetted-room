@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vetted Room · About Us</title>
+<script src="/static/vendor/vr-cookie-consent.js" defer></script>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 56px 20px 80px;
+    background: radial-gradient(900px 460px at 50% -10%, #1a1712 0%, #09090b 62%) no-repeat, #09090b;
+    color: #e4e4e7;
+    font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { width: 100%; max-width: 760px; margin: 0 auto; }
+  .eyebrow { font-size: 11px; letter-spacing: .26em; text-transform: uppercase; color: #d9b87f; }
+  h1 { margin: 12px 0 6px; font-size: 30px; font-weight: 600; letter-spacing: -.02em; color: #fff; }
+  h2 { margin: 34px 0 10px; font-size: 18px; font-weight: 600; color: #f3dfb4; }
+  p, li { color: #b8b8bf; font-size: 15px; }
+  a { color: #d9b87f; text-decoration: underline; text-underline-offset: 3px; }
+  .lede { color: #8b8b91; font-size: 14px; margin: 0 0 8px; }
+  .card {
+    background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1);
+    border-radius: 16px; padding: 22px 26px; margin: 22px 0;
+  }
+  .callout { border-left: 2px solid #c8a45f; padding-left: 16px; color: #e4e4e7; }
+  .mark { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 50%; border: 1px solid rgba(217,184,127,.45); color: #f3dfb4; font-family: Georgia, serif; font-size: 15px; letter-spacing: .06em; }
+  footer { margin-top: 48px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 22px; }
+  footer nav { display: flex; flex-wrap: wrap; gap: 10px 22px; font-size: 13px; }
+  .back { display: inline-block; margin-top: 26px; font-size: 13px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="mark" aria-hidden="true">VR</div>
+  <div class="eyebrow" style="margin-top:16px;">The Vetted Room</div>
+  <h1>A private network built on proof, not profiles.</h1>
+  <p class="lede">Verification-based access · Highest default privacy · Value delivered in controlled settings</p>
+
+  <div class="card callout">
+    <p>The Vetted Room is an invitation-only network for people who want to meet on equal footing. Members prove a net-worth threshold once, then carry a signed credential that others can verify independently. No asset amounts, account numbers, or financial details ever enter our systems — we learn only the tier conclusion.</p>
+  </div>
+
+  <h2>Why we built it</h2>
+  <p>Traditional social networks ask you to perform trust: profiles, follower counts, and curated images of wealth. None of it is verifiable, and all of it exposes you. We started from the opposite assumption — that the strongest signal is one a counterpart can check without you revealing anything else about yourself.</p>
+  <p>Our tier system maps to a single, fixed definition: net worth (assets minus liabilities), verified through zkTLS. A8 represents a threshold of ten million RMB; A9, one hundred million. The credential states only the tier and its scope. It is selectively disclosable, independently verifiable, and revocable.</p>
+
+  <h2>The technology behind the signal</h2>
+  <p>We use zkTLS (zero-knowledge Transport Layer Security) to prove a fact about data held at a financial institution without forwarding that data to us. A privacy-preserving proof is generated on your device, and our server records only the outcome and a proof reference. The credential is issued as a SD-JWT Verifiable Credential, bound to a holder key you control, and its validity is published on a bitstring status list so third parties can check revocation without contacting us.</p>
+  <p>Payments and membership are separate from verification. Payment never issues a tier: only a completed zkTLS proof can do that. Refunds revoke credentials. Directory listings show only a tier and a short bio — never wealth rankings or asset detail.</p>
+
+  <h2>Contact</h2>
+  <p>Questions about membership, verification, billing, or data deletion? Write to <a href="mailto:support@thevettedroom.com">support@thevettedroom.com</a>.</p>
+  <p>For founder and partnership enquiries: <a href="mailto:ceo@thevettedroom.com">ceo@thevettedroom.com</a>.</p>
+
+  <a class="back" href="/">Back to home</a>
+
+  <footer>
+    <nav aria-label="Legal">
+      <a href="/about">About Us</a>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/terms">Terms of Service</a>
+      <a href="/refund">Refund Policy</a>
+      <a href="mailto:support@thevettedroom.com">support@thevettedroom.com</a>
+    </nav>
+  </footer>
+</main>
+</body>
+</html>

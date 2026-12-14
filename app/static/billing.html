@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vetted Room · Membership Billing</title>
+<script src="/static/vendor/vr-cookie-consent.js" defer></script>
+<!-- Paddle.js v2 (Paddle Billing). Always load from Paddle's CDN so the
+     browser gets security/feature updates. Never put an API key here:
+     initialization uses a public client-side token from /billing/config. -->
+<script src="https://cdn.paddle.com/paddle/v2/paddle.js" defer></script>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 48px 18px 96px;
+    background: radial-gradient(900px 460px at 50% -10%, #1a1712 0%, #09090b 62%) no-repeat, #09090b;
+    color: #e4e4e7;
+    font: 15px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { width: 100%; max-width: 620px; margin: 0 auto; }
+  .eyebrow { font-size: 11px; letter-spacing: .26em; text-transform: uppercase; color: #d9b87f; }
+  h1 { margin: 12px 0 8px; font-size: 27px; font-weight: 600; letter-spacing: -.02em; color: #fff; }
+  .lede { margin: 0 0 28px; color: #8b8b91; font-size: 14px; }
+  .card {
+    background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1);
+    border-radius: 16px; padding: 26px; margin-bottom: 18px;
+  }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+    width: 100%; padding: 13px 18px; border-radius: 9999px; border: 0; cursor: pointer;
+    font-weight: 600; font-size: 14px; color: #17150f;
+    background: linear-gradient(112deg, #a67c3d, #e8d2a4 26%, #c8a45f 46%, #f0dcb0 60%, #a67c3d);
+  }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .ghost {
+    display: inline-block; margin-top: 18px; color: #a1a1aa; font-size: 13px;
+    text-decoration: underline; text-underline-offset: 3px;
+  }
+  .ghost:hover { color: #f3dfb4; }
+  #status { margin-top: 16px; min-height: 22px; font-size: 13.5px; color: #a1a1aa; }
+  #status.err { color: #fb7185; }
+  #status.ok { color: #7ad3a8; }
+  .orders { margin-top: 10px; }
+  .order {
+    display: flex; justify-content: space-between; gap: 12px;
+    padding: 11px 0; border-top: 1px solid rgba(255,255,255,.07); font-size: 13px;
+  }
+  .order span:last-child { color: #d9b87f; }
+  .muted { color: #71717a; font-size: 12.5px; }
+  h2 { font-size: 14px; font-weight: 600; color: #f3dfb4; margin: 0 0 10px; letter-spacing: .02em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">Vetted Room</div>
+  <h1>Membership Billing</h1>
+  <p class="lede">Secure checkout is hosted by our Merchant of Record. Vetted Room never sees or stores your card details — we only receive a payment status.</p>
+
+  <div class="card">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <h2 style="margin-bottom:0;">Membership</h2>
+      <span style="font-size:20px;font-weight:600;color:#f3dfb4;">$299<span style="font-size:13px;font-weight:400;color:#a1a1aa;">/year</span></span>
+    </div>
+    <p class="muted" style="margin-top:10px;">Billed annually. Tier credentials are issued only after identity verification — payment never grants a tier. 14-day money-back guarantee if verification fails due to platform errors; see our <a href="/refund" style="color:#d9b87f;">Refund Policy</a>.</p>
+    <button id="checkout" class="btn" type="button" disabled>Continue to secure checkout</button>
+    <div id="status" role="status" aria-live="polite"></div>
+    <a class="ghost" href="/dashboard">Back to the Members' Lounge</a>
+    <!-- Optional sandbox channel. Hidden unless the server confirms the Dodo
+         credentials are in place; Paddle stays the default billing path. -->
+    <a id="dodo-test-link" class="ghost" href="/dodo" style="display:none;margin-left:16px;">Dodo test checkout (sandbox)</a>
+  </div>
+
+  <div class="card">
+    <h2>Your orders</h2>
+    <div id="orders" class="orders muted">Sign in to see your orders.</div>
+  </div>
+
+  <p class="muted">Questions about billing or data deletion? Contact the administrator. You can change your cookie choice at any time via “Cookie settings”.</p>
+
+  <footer style="margin-top:36px;border-top:1px solid rgba(255,255,255,.08);padding-top:20px;">
+    <nav aria-label="Legal" style="display:flex;flex-wrap:wrap;gap:10px 22px;font-size:13px;">
+      <a href="/about">About Us</a>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/terms">Terms of Service</a>
+      <a href="/refund">Refund Policy</a>
+      <a href="mailto:support@thevettedroom.com">support@thevettedroom.com</a>
+    </nav>
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var btn = document.getElementById("checkout");
+  var status = document.getElementById("status");
+  var orders = document.getElementById("orders");
+  var billingCfg = null;
+  var paddleInitialized = false;
+  var paddleInitPromise = null;
+
+  function setStatus(text, kind) {
+    status.textContent = text || "";
+    status.className = kind || "";
+  }
+
+  function token() {
+    try { return sessionStorage.getItem("vr_session_token") || ""; } catch (_) { return ""; }
+  }
+
+  function authHeaders() {
+    var t = token();
+    return t ? { "Authorization": "Bearer " + t } : {};
+  }
+
+  function api(path, options) {
+    var opts = options || {};
+    opts.headers = Object.assign({ "Accept": "application/json" }, authHeaders(), opts.headers || {});
+    return fetch(path, opts).then(function (resp) {
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return resp.json();
+    });
+  }
+
+  function renderOrders(items) {
+    if (!items || !items.length) {
+      orders.textContent = "No orders yet.";
+      orders.className = "orders muted";
+      return;
+    }
+    orders.className = "orders";
+    orders.innerHTML = "";
+    items.forEach(function (item) {
+      var row = document.createElement("div");
+      row.className = "order";
+      var left = document.createElement("span");
+      var when = item.created_at ? String(item.created_at).slice(0, 10) : "";
+      left.textContent = (item.price_id || "Membership") + " · " + when;
+      var right = document.createElement("span");
+      right.textContent = item.status;
+      row.appendChild(left);
+      row.appendChild(right);
+      orders.appendChild(row);
+    });
+  }
+
+  function loadOrders() {
+    if (!token()) return;
+    var dodoPrimary = billingCfg && billingCfg.checkout_provider === "dodo";
+    var primary = dodoPrimary ? "/api/v1/dodo/orders" : "/api/v1/billing/orders";
+    api(primary).then(function (data) {
+      var items = data.items || [];
+      if (!dodoPrimary) { renderOrders(items); return; }
+      // Both providers write to the same table but each endpoint filters by
+      // its own price_id prefix. Merge so historical Paddle orders stay visible.
+      api("/api/v1/billing/orders").then(function (older) {
+        renderOrders(items.concat(older.items || []));
+      }).catch(function () { renderOrders(items); });
+    }).catch(function () { /* keep the placeholder */ });
+  }
+
+  // Dodo return-url safety net. The browser supplies ONLY a payment_id; the
+  // server asks Dodo directly. The signed webhook remains authoritative.
+  function confirmDodoPayment(paymentId) {
+    var t = token();
+    if (!t) return Promise.resolve(null);
+    return fetch("/api/v1/dodo/reconcile", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + t,
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify({ payment_id: paymentId })
+    }).then(function (resp) { return resp.ok ? resp.json() : null; })
+      .catch(function () { return null; });
+  }
+
+  // Safety net only: the browser asks the server to re-check Paddle directly.
+  // It never sends a status or amount, and only orders owned by this user are
+  // considered. The signed webhook remains authoritative.
+  function reconcileNow() {
+    var t = token();
+    if (!t) return Promise.resolve(null);
+    return fetch("/api/v1/billing/reconcile", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + t,
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: "{}"
+    }).then(function (resp) { return resp.ok ? resp.json() : null; })
+      .catch(function () { return null; });
+  }
+
+  // The <script> tag is deferred: it may still be loading when a user clicks.
+  function waitForPaddle(timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      if (window.Paddle && typeof window.Paddle.Initialize === "function") {
+        resolve(window.Paddle);
+        return;
+      }
+      var started = Date.now();
+      var timer = setInterval(function () {
+        if (window.Paddle && typeof window.Paddle.Initialize === "function") {
+          clearInterval(timer);
+          resolve(window.Paddle);
+        } else if (Date.now() - started >= (timeoutMs || 10000)) {
+          clearInterval(timer);
+          reject(new Error("paddle_js_unavailable"));
+        }
+      }, 100);
+    });
+  }
+
+  function initPaddle() {
+    if (paddleInitialized && window.Paddle) return Promise.resolve(window.Paddle);
+    if (paddleInitPromise) return paddleInitPromise;
+    paddleInitPromise = waitForPaddle(10000).then(function (Paddle) {
+      if (!paddleInitialized) {
+        // Sandbox transactions are invisible to a Paddle.js instance that
+        // defaults to production. This MUST run before Paddle.Initialize().
+        if (billingCfg && billingCfg.sandbox && Paddle.Environment &&
+            typeof Paddle.Environment.set === "function") {
+          Paddle.Environment.set("sandbox");
+        }
+        Paddle.Initialize({
+          token: billingCfg.client_token,
+          eventCallback: function (event) {
+            var name = event && event.name ? event.name : "";
+            if (name === "checkout.completed") {
+              setStatus("Payment completed. Confirming your order with Paddle…", "ok");
+              reconcileNow().then(function (result) {
+                loadOrders();
+                if (result && result.updated > 0) {
+                  setStatus("Payment confirmed. Your order is paid.", "ok");
+                }
+              });
+            } else if (name === "checkout.closed") {
+              btn.disabled = false;
+            } else if (name === "checkout.error" || name === "checkout.payment.error") {
+              btn.disabled = false;
+              setStatus("Paddle reported a checkout problem. Please try again.", "err");
+            }
+          }
+        });
+        paddleInitialized = true;
+      }
+      return Paddle;
+    });
+    return paddleInitPromise;
+  }
+
+  // transactionId comes from the server-created Paddle transaction (txn_...).
+  // Do NOT pass an items array here: it would create a *second* transaction
+  // that our pending order cannot be correlated with.
+  function openOverlay(transactionId) {
+    if (!transactionId || !/^txn_[a-z0-9]+$/.test(transactionId)) {
+      return Promise.reject(new Error("missing_transaction_id"));
+    }
+    return initPaddle().then(function (Paddle) {
+      Paddle.Checkout.open({
+        transactionId: transactionId,
+        settings: {
+          displayMode: "overlay",
+          theme: "dark",
+          locale: "en",
+          successUrl: billingCfg.success_url
+        }
+      });
+      setStatus("Complete the payment in the secure Paddle checkout window.", "");
+    });
+  }
+
+  function overlayUnavailable() {
+    btn.disabled = false;
+    setStatus(
+      billingCfg && billingCfg.client_token_error === "client_token_invalid"
+        ? "Paddle.js token is invalid. Use a client-side token, not an API key."
+        : "Paddle.js is not configured. Set PADDLE_CLIENT_SIDE_TOKEN and restart.",
+      "err"
+    );
+  }
+
+  btn.addEventListener("click", function () {
+    if (!token()) {
+      setStatus("Please sign in from the Members' Lounge first.", "err");
+      return;
+    }
+    btn.disabled = true;
+    setStatus("Opening secure checkout…");
+
+    // Primary cashier switch, decided by the server (CHECKOUT_PROVIDER / Live
+    // credential readiness). Dodo's checkout_url is a genuine hosted cashier,
+    // so a plain redirect is correct -- no Paddle.js, no client token.
+    if (billingCfg && billingCfg.checkout_provider === "dodo") {
+      api("/api/v1/dodo/checkout", { method: "POST" })
+        .then(function (data) {
+          if (!data || !data.checkout_url || !/^https:\/\//.test(data.checkout_url)) {
+            throw new Error("invalid_checkout_url");
+          }
+          location.href = data.checkout_url;
+        })
+        .catch(function () {
+          btn.disabled = false;
+          setStatus("Checkout could not be started. Please try again in a moment.", "err");
+        });
+      return;
+    }
+
+    api("/api/v1/billing/checkout", { method: "POST" })
+      .then(function (data) {
+        if (billingCfg && billingCfg.checkout_mode === "overlay") {
+          // Never bounce to data.checkout_url here: it is an approved-domain
+          // payment link (?_ptxn=...) and would land back on our own page.
+          return openOverlay(data.transaction_id || data.session_id).catch(function () {
+            btn.disabled = false;
+            setStatus("The secure checkout could not open. Please try again.", "err");
+          });
+        }
+        if (billingCfg && billingCfg.client_token_error) {
+          overlayUnavailable();
+          return;
+        }
+        // Legacy explicit redirect mode, kept only for break-glass debugging.
+        location.href = data.checkout_url;
+      })
+      .catch(function () {
+        btn.disabled = false;
+        setStatus("Checkout could not be started. Please try again in a moment.", "err");
+      });
+  });
+
+  function applyPageState() {
+    if (!billingCfg) return;
+    // Paddle builds a payment link as <approved domain>?_ptxn=<txn_id>.
+    // If the account's default payment URL points here, open that checkout.
+    var params = new URLSearchParams(location.search);
+
+    // Dodo returns the customer with a payment_id. The browser may only NAME
+    // it; the server asks Dodo itself and only Dodo's response counts.
+    var dodoPaymentId = params.get("payment_id") || "";
+    if (dodoPaymentId && /^[A-Za-z0-9_-]{1,128}$/.test(dodoPaymentId)) {
+      setStatus("Payment submitted. Confirming your order with Dodo…", "");
+      confirmDodoPayment(dodoPaymentId).then(function () { loadOrders(); });
+      return;
+    }
+    // Skip every Paddle-specific message once Dodo is the primary cashier.
+    if (billingCfg.checkout_provider === "dodo") {
+      if (!token()) {
+        setStatus("Billing is ready. Sign in from the Members' Lounge to continue.", "");
+      } else if (!billingCfg.checkout_enabled) {
+        setStatus("Checkout is not available yet. Please check back shortly.", "err");
+      }
+      return;
+    }
+
+    var linkTxn = params.get("_ptxn") || "";
+    if (/^txn_[a-z0-9]+$/.test(linkTxn)) {
+      if (billingCfg.checkout_mode !== "overlay") {
+        setStatus("Paddle.js is not configured. Set PADDLE_CLIENT_SIDE_TOKEN and restart.", "err");
+        return;
+      }
+      setStatus("Opening your secure checkout…");
+      openOverlay(linkTxn).catch(function () {
+        setStatus("The secure checkout could not open. Please try again.", "err");
+      });
+      return;
+    }
+    if (params.get("status") === "success" || params.get("checkout_id")) {
+      setStatus("Payment completed. Your order is confirmed by the Paddle webhook and listed below.", "ok");
+    } else if (params.get("status") === "cancelled") {
+      setStatus("Checkout was cancelled. No charge was made.", "");
+    } else if (!cfgReadyMessageShown) {
+      if (!billingCfg.enabled) {
+        setStatus("Membership billing is not available yet. Please check back shortly.", "");
+      } else if (!token()) {
+        setStatus("Billing is ready. Sign in from the Members' Lounge to continue.", "");
+      } else if (!billingCfg.webhook_configured) {
+        setStatus("Checkout is available, but the webhook signing secret is not configured yet. Run the registration script.", "");
+      } else if (billingCfg.client_token_error) {
+        setStatus("Paddle.js is not configured. Set PADDLE_CLIENT_SIDE_TOKEN and restart.", "err");
+      }
+    }
+  }
+
+  var cfgReadyMessageShown = false;
+  api("/api/v1/billing/config").then(function (cfg) {
+    billingCfg = cfg;
+    // checkout_enabled follows the ACTIVE provider, not Paddle's own status:
+    // after the Live switch the button must stay usable even if PADDLE_*
+    // variables are later removed from systemd.
+    if (cfg.checkout_enabled) btn.disabled = false;
+    cfgReadyMessageShown = true;
+    applyPageState();
+    loadOrders();
+  }).catch(function () {
+    setStatus("Billing status is unavailable right now. Please retry later.", "err");
+  });
+
+  // Dodo sandbox channel is strictly additive: it only reveals a link to the
+  // separate /dodo page. The Paddle checkout flow above is untouched.
+  api("/api/v1/dodo/config").then(function (cfg) {
+    var link = document.getElementById("dodo-test-link");
+    // Only the SANDBOX channel gets a separate link. Once Dodo is Live and
+    // primary, /billing itself is the Dodo cashier -- never show "test checkout".
+    if (cfg && cfg.enabled && cfg.mode === "test" && link) link.style.display = "inline-block";
+  }).catch(function () { /* channel is optional; leave the link hidden */ });
+})();
+</script>
+</body>
+</html>

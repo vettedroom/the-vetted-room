@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vetted Room · Dodo Test Checkout</title>
+<script src="/static/vendor/vr-cookie-consent.js" defer></script>
+<!-- Dodo's checkout_url is a real hosted cashier. No Paddle.js, no third-party
+     checkout SDK, no API key in the browser: the session is created server side
+     and we simply redirect to the single-use URL Dodo returns. -->
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 48px 18px 96px;
+    background: radial-gradient(900px 460px at 50% -10%, #1a1712 0%, #09090b 62%) no-repeat, #09090b;
+    color: #e4e4e7;
+    font: 15px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { width: 100%; max-width: 620px; margin: 0 auto; }
+  .eyebrow { font-size: 11px; letter-spacing: .26em; text-transform: uppercase; color: #d9b87f; }
+  h1 { margin: 12px 0 8px; font-size: 27px; font-weight: 600; letter-spacing: -.02em; color: #fff; }
+  .lede { margin: 0 0 28px; color: #8b8b91; font-size: 14px; }
+  .card {
+    background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1);
+    border-radius: 16px; padding: 26px; margin-bottom: 18px;
+  }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+    width: 100%; padding: 13px 18px; border-radius: 9999px; border: 0; cursor: pointer;
+    font-weight: 600; font-size: 14px; color: #17150f;
+    background: linear-gradient(112deg, #a67c3d, #e8d2a4 26%, #c8a45f 46%, #f0dcb0 60%, #a67c3d);
+  }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .ghost {
+    display: inline-block; margin-top: 18px; color: #a1a1aa; font-size: 13px;
+    text-decoration: underline; text-underline-offset: 3px;
+  }
+  .ghost:hover { color: #f3dfb4; }
+  #status { margin-top: 16px; min-height: 22px; font-size: 13.5px; color: #a1a1aa; }
+  #status.err { color: #fb7185; }
+  #status.ok { color: #7ad3a8; }
+  .orders { margin-top: 10px; }
+  .order {
+    display: flex; justify-content: space-between; gap: 12px;
+    padding: 11px 0; border-top: 1px solid rgba(255,255,255,.07); font-size: 13px;
+  }
+  .order span:last-child { color: #d9b87f; }
+  .muted { color: #71717a; font-size: 12.5px; }
+  h2 { font-size: 14px; font-weight: 600; color: #f3dfb4; margin: 0 0 10px; letter-spacing: .02em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">Vetted Room · Test Channel</div>
+  <h1>Dodo Payments Checkout</h1>
+  <p class="lede" id="dodoLede">This is the sandbox test channel for the $299 annual membership. Checkout is hosted by Dodo Payments as Merchant of Record; Vetted Room never sees or stores your card details.</p>
+
+  <div class="card">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <h2 style="margin-bottom:0;">Membership</h2>
+      <!-- Keep the price as one contiguous text node: review crawlers and
+           plain-text assertions must be able to read "$299/year" verbatim. -->
+      <span style="font-size:20px;font-weight:600;color:#f3dfb4;">$299/year</span>
+    </div>
+    <p class="muted" style="margin-top:10px;">Billed annually. <span id="dodoModeNote">Use a Dodo test card in test mode; no real charge is made.</span> Tier credentials are issued only after identity verification — payment never grants a tier. 14-day money-back guarantee if verification fails due to platform errors; see our <a href="/refund" style="color:#d9b87f;">Refund Policy</a>.</p>
+    <button id="checkout" class="btn" type="button" disabled>Continue to secure checkout</button>
+    <div id="status" role="status" aria-live="polite"></div>
+    <a class="ghost" href="/billing">Back to Membership Billing</a>
+  </div>
+
+  <div class="card">
+    <h2>Your orders</h2>
+    <div id="orders" class="orders muted">Sign in to see your orders.</div>
+  </div>
+
+  <p class="muted">A browser redirect never marks an order as paid. Only a verified Dodo webhook or a server-to-server lookup can confirm payment. Questions about billing or data deletion? Contact the administrator.</p>
+
+  <footer style="margin-top:36px;border-top:1px solid rgba(255,255,255,.08);padding-top:20px;">
+    <nav aria-label="Legal" style="display:flex;flex-wrap:wrap;gap:10px 22px;font-size:13px;">
+      <a href="/about">About Us</a>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/terms">Terms of Service</a>
+      <a href="/refund">Refund Policy</a>
+      <a href="mailto:support@thevettedroom.com">support@thevettedroom.com</a>
+    </nav>
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var btn = document.getElementById("checkout");
+  var status = document.getElementById("status");
+  var orders = document.getElementById("orders");
+
+  function setStatus(text, kind) {
+    status.textContent = text || "";
+    status.className = kind || "";
+  }
+
+  function token() {
+    try { return sessionStorage.getItem("vr_session_token") || ""; } catch (_) { return ""; }
+  }
+
+  function authHeaders() {
+    var t = token();
+    return t ? { "Authorization": "Bearer " + t } : {};
+  }
+
+  function api(path, options) {
+    var opts = options || {};
+    opts.headers = Object.assign({ "Accept": "application/json" }, authHeaders(), opts.headers || {});
+    return fetch(path, opts).then(function (resp) {
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return resp.json();
+    });
+  }
+
+  function renderOrders(items) {
+    if (!items || !items.length) {
+      orders.textContent = "No orders yet.";
+      orders.className = "orders muted";
+      return;
+    }
+    orders.className = "orders";
+    orders.innerHTML = "";
+    items.forEach(function (item) {
+      var row = document.createElement("div");
+      row.className = "order";
+      var left = document.createElement("span");
+      var when = item.created_at ? String(item.created_at).slice(0, 10) : "";
+      left.textContent = (item.product_id || "Membership") + " · " + when;
+      var right = document.createElement("span");
+      right.textContent = item.status;
+      row.appendChild(left);
+      row.appendChild(right);
+      orders.appendChild(row);
+    });
+  }
+
+  function loadOrders() {
+    if (!token()) return;
+    api("/api/v1/dodo/orders").then(function (data) {
+      renderOrders(data.items || []);
+    }).catch(function () { /* keep the placeholder */ });
+  }
+
+  // The browser may only NAME a payment_id. It must never send a status or an
+  // amount: the server asks Dodo itself and only Dodo's own response counts.
+  function reconcile(paymentId) {
+    return api("/api/v1/dodo/reconcile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ payment_id: paymentId })
+    });
+  }
+
+  btn.addEventListener("click", function () {
+    if (!token()) {
+      setStatus("Please sign in from the Members' Lounge first.", "err");
+      return;
+    }
+    btn.disabled = true;
+    setStatus("Opening secure checkout...", "");
+    api("/api/v1/dodo/checkout", { method: "POST" })
+      .then(function (data) {
+        // Dodo's checkout_url is a genuine hosted cashier, unlike Paddle's
+        // approved-domain payment link. A plain redirect is correct here.
+        if (!data || !data.checkout_url || !/^https:\/\//.test(data.checkout_url)) {
+          throw new Error("invalid_checkout_url");
+        }
+        location.href = data.checkout_url;
+      })
+      .catch(function () {
+        btn.disabled = false;
+        setStatus("Checkout could not be started. Please try again in a moment.", "err");
+      });
+  });
+
+  function applyReturnState() {
+    var params = new URLSearchParams(location.search);
+    var paymentId = params.get("payment_id") || "";
+    if (paymentId && /^[A-Za-z0-9_-]{1,128}$/.test(paymentId)) {
+      setStatus("Payment submitted. Confirming your order with Dodo...", "");
+      reconcile(paymentId).then(function (result) {
+        loadOrders();
+        if (result && result.paid && result.order_found) {
+          setStatus("Payment confirmed. Your order is paid.", "ok");
+        } else {
+          setStatus("We could not confirm the payment yet. The signed webhook will update your order shortly.", "");
+        }
+      }).catch(function () {
+        setStatus("Payment submitted. Your order will be confirmed by the signed webhook.", "");
+      });
+      return;
+    }
+    if (params.get("status") === "cancelled") {
+      setStatus("Checkout was cancelled. No charge was made.", "");
+    }
+  }
+
+  api("/api/v1/dodo/config").then(function (cfg) {
+    // /dodo is the sandbox page. Once Dodo goes Live, /billing IS the Dodo
+    // cashier; never tell a Live customer "no real charge is made".
+    if (cfg && cfg.mode === "live") {
+      var lede = document.getElementById("dodoLede");
+      if (lede) lede.textContent = "Live Dodo checkout for the $299 annual membership. The main checkout is on the billing page; Vetted Room never sees or stores your card details.";
+      var note = document.getElementById("dodoModeNote");
+      if (note) note.textContent = "Live mode is active — a real charge will be made. Do not use test cards.";
+      if (cfg.enabled) btn.disabled = false;
+      setStatus("Live mode: a real charge will be made. The main cashier is /billing.", "");
+      applyReturnState();
+      loadOrders();
+      return;
+    }
+    if (cfg.enabled) btn.disabled = false;
+    if (!cfg.enabled) {
+      setStatus("Dodo test checkout is not configured yet. Check the server environment.", "");
+    } else if (!cfg.webhook_configured) {
+      setStatus("Checkout is available, but the webhook signing secret is missing.", "err");
+    } else if (!token()) {
+      setStatus("Test checkout is ready. Sign in from the Members' Lounge to continue.", "");
+    }
+    applyReturnState();
+    loadOrders();
+  }).catch(function () {
+    setStatus("Billing status is unavailable right now. Please retry later.", "err");
+  });
+})();
+</script>
+</body>
+</html>

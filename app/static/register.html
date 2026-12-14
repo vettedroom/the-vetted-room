@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vetted Room · Identity Enrollment</title>
+
+<script src="/static/vendor/vr-i18n.js"></script>
+<script src="/static/vendor/tailwind.3.4.17.js"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          champagne: {
+            300: "#f3dfb4",
+            400: "#d9b87f",
+            500: "#c19b5e",
+            600: "#9c7742"
+          }
+        },
+        fontFamily: {
+          sans: ["Inter", "Helvetica Neue", "Arial", "sans-serif"],
+          display: ["Playfair Display", "Georgia", "serif"]
+        }
+      }
+    }
+  };
+</script>
+
+<style>
+  html { scroll-behavior: smooth; }
+  body { background: #09090b; }
+
+  .aurora {
+    background:
+      radial-gradient(58% 46% at 50% -6%, rgba(193,155,94,.16), transparent 72%),
+      radial-gradient(38% 32% at 86% 26%, rgba(255,255,255,.05), transparent 70%),
+      radial-gradient(42% 34% at 8% 62%, rgba(217,184,127,.05), transparent 70%);
+  }
+  .grain {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+  }
+  .glass {
+    background: rgba(255,255,255,.045);
+    border: 1px solid rgba(255,255,255,.10);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+
+  .field-input {
+    width: 100%;
+    border-radius: .9rem;
+    border: 1px solid rgba(255,255,255,.12);
+    background: rgba(9,9,11,.55);
+    padding: .85rem 1rem;
+    color: #e4e4e7;
+    font-size: .95rem;
+    line-height: 1.5;
+    transition: all .3s ease;
+  }
+  .field-input::placeholder { color: #71717a; }
+  .field-input:focus {
+    outline: none;
+    border-color: rgba(217,184,127,.6);
+    box-shadow: 0 0 0 3px rgba(193,155,94,.12), 0 0 22px rgba(193,155,94,.10);
+  }
+
+  .metal-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .55rem;
+    border-radius: 9999px;
+    padding: .85rem 1.6rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+    color: #17150f;
+    background: linear-gradient(112deg, #a67c3d 0%, #e8d2a4 26%, #c8a45f 46%, #f0dcb0 60%, #a67c3d 100%);
+    background-size: 220% 100%;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 6px 22px rgba(193,155,94,.18);
+    transition: all .35s ease;
+  }
+  .metal-btn:hover:not(:disabled) {
+    background-position: 100% 0;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.65), 0 0 30px rgba(217,184,127,.42);
+    transform: translateY(-1px);
+  }
+  .metal-btn:disabled { opacity: .55; cursor: not-allowed; }
+
+  .ghost-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .55rem;
+    border-radius: 9999px;
+    padding: .85rem 1.6rem;
+    font-weight: 500;
+    color: #d4d4d8;
+    border: 1px solid rgba(255,255,255,.16);
+    background: rgba(255,255,255,.035);
+    transition: all .35s ease;
+  }
+  .ghost-btn:hover:not(:disabled) {
+    color: #f3dfb4;
+    border-color: rgba(217,184,127,.45);
+    background: rgba(217,184,127,.07);
+    box-shadow: 0 0 22px rgba(193,155,94,.14);
+  }
+  .ghost-btn:disabled { opacity: .35; cursor: not-allowed; }
+
+  /* Luxury-style stepper: four horizontal stages, connector lit by progress */
+  ol.steps { list-style: none; margin: 0; padding: 0; display: flex; }
+  ol.steps li {
+    position: relative;
+    flex: 1;
+    text-align: center;
+    padding-top: 2px;
+    font-size: .78rem;
+    line-height: 1.5;
+    color: #71717a;
+    transition: color .35s ease;
+  }
+  ol.steps li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 17px;
+    left: calc(50% + 22px);
+    right: calc(-50% + 22px);
+    height: 1px;
+    background: rgba(255,255,255,.12);
+    transition: background .4s ease;
+  }
+  ol.steps li.done:not(:last-child)::after {
+    background: linear-gradient(90deg, rgba(217,184,127,.85), rgba(217,184,127,.28));
+  }
+  ol.steps li .dot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px; height: 34px;
+    margin: 0 auto 10px;
+    border-radius: 9999px;
+    border: 1px solid rgba(255,255,255,.16);
+    background: rgba(9,9,11,.7);
+    color: #71717a;
+    font-size: .8rem;
+    font-variant-numeric: tabular-nums;
+    transition: all .35s ease;
+  }
+  ol.steps li .txt { display: block; padding: 0 4px; }
+  ol.steps li.active { color: #e4e4e7; font-weight: 600; }
+  ol.steps li.active .dot {
+    border-color: rgba(217,184,127,.85);
+    color: #f3dfb4;
+    box-shadow: 0 0 0 4px rgba(193,155,94,.10), 0 0 20px rgba(193,155,94,.28);
+  }
+  ol.steps li.done { color: #d9b87f; }
+  ol.steps li.done .dot {
+    background: linear-gradient(135deg, #d9b87f, #a67c3d);
+    border-color: #d9b87f;
+    color: #17150f;
+    font-weight: 700;
+    box-shadow: 0 0 18px rgba(193,155,94,.30);
+  }
+  ol.steps li.fail { color: #fda4af; }
+  ol.steps li.fail .dot {
+    border-color: rgba(251,113,133,.7);
+    color: #fda4af;
+    box-shadow: 0 0 18px rgba(251,113,133,.18);
+  }
+
+  /* Status card: frosted glass finish + refined SVG icons (no garish colour blocks) */
+  #result { display: none; margin-top: 1.5rem; border-radius: 1rem; padding: 1.25rem 1.4rem; font-size: .9rem; }
+  #result.ok, #result.bad { display: block; }
+  #result.ok { border: 1px solid rgba(217,184,127,.32); background: rgba(193,155,94,.08); color: #e8dcc2; }
+  #result.bad { border: 1px solid rgba(251,113,133,.28); background: rgba(251,113,133,.06); color: #f4c9cf; }
+  #result .title { font-weight: 600; font-size: .98rem; display: flex; align-items: center; gap: .65rem; }
+  #result .title .ico { width: 20px; height: 20px; flex: none; }
+  #result.ok .title .ico { color: #d9b87f; }
+  #result.bad .title .ico { color: #fb7185; }
+  /* Details: keep words whole (overflow-wrap, not break-all) and give the block room to breathe */
+  #result dl { margin: 1rem 0 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem 1.15rem; align-items: start; }
+  #result dt { color: #a1a1aa; font-size: .8rem; line-height: 1.7; white-space: nowrap; letter-spacing: .02em; }
+  #result dd {
+    margin: 0; min-width: 0;
+    word-break: normal; overflow-wrap: anywhere; hyphens: none;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .78rem; line-height: 1.7; color: #e4e4e7;
+  }
+  /* Narrow screens: stack label above value so the text keeps a full-width line */
+  @media (max-width: 430px) {
+    #result dl { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
+    #result dt { padding-top: .55rem; }
+  }
+
+  /* Prominent golden CTA after enrollment: flowing shimmer + inner glow, so the next step is unmistakable */
+  .success-cta {
+    position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; gap: .6rem;
+    width: 100%; border-radius: 1rem; padding: 1.05rem 1.6rem;
+    font-size: 1rem; font-weight: 700; letter-spacing: .06em;
+    color: #17150f; text-decoration: none;
+    border: 1px solid rgba(255,240,205,.7);
+    background: linear-gradient(112deg, #a67c3d 0%, #e8d2a4 26%, #c8a45f 46%, #f0dcb0 60%, #a67c3d 100%);
+    background-size: 220% 100%;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 8px 26px rgba(193,155,94,.28);
+    animation: ctaFlow 3.2s ease-in-out infinite;
+    transition: transform .3s ease, box-shadow .3s ease;
+  }
+  .success-cta svg { width: 20px; height: 20px; flex: none; }
+  .success-cta:hover {
+    background-position: 100% 0; transform: translateY(-2px);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 12px 40px rgba(217,184,127,.55);
+  }
+  @keyframes ctaFlow {
+    0%, 100% { box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 8px 26px rgba(193,155,94,.28); }
+    50% { box-shadow: inset 0 1px 0 rgba(255,255,255,.65), 0 10px 38px rgba(217,184,127,.48); }
+  }
+  @media (prefers-reduced-motion: reduce) { .success-cta { animation: none; } }
+
+  .spinner {
+    display: none;
+    width: 1rem; height: 1rem; flex: none;
+    border-radius: 9999px;
+    border: 2px solid rgba(23,21,15,.25);
+    border-top-color: #17150f;
+    animation: spin .8s linear infinite;
+  }
+  .spinner-light { border-color: rgba(243,223,180,.25); border-top-color: #f3dfb4; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  ::selection { background: rgba(193,155,94,.35); color: #fff; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: #09090b; }
+  ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #9c7742; }
+</style>
+  <script src="/static/vendor/vr-cookie-consent.js" defer></script>
+</head>
+
+<body class="relative min-h-screen overflow-x-hidden font-sans text-zinc-300 antialiased">
+  <div class="pointer-events-none fixed inset-0 aurora"></div>
+  <div class="pointer-events-none fixed inset-0 grain opacity-60"></div>
+
+  <header class="relative z-10 border-b border-white/[0.07]">
+    <nav class="mx-auto flex max-w-3xl items-center justify-between px-6 py-5">
+      <a href="/" class="group flex items-center gap-3">
+        <span class="flex h-9 w-9 items-center justify-center rounded-xl border border-champagne-500/40 bg-champagne-500/10 font-serif text-lg font-semibold text-champagne-300 transition-all duration-300 group-hover:shadow-[0_0_18px_rgba(193,155,94,.35)]">V</span>
+        <span class="text-sm font-semibold uppercase tracking-[0.24em] text-zinc-200">Vetted Room</span>
+      </a>
+      <div class="flex items-center gap-5">
+        <a href="/dashboard" class="text-sm text-champagne-300 transition-colors duration-300 hover:text-champagne-200">Members' Lounge</a>
+        <a href="/" class="text-sm text-zinc-400 transition-colors duration-300 hover:text-champagne-300">← Back to Home</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="relative z-10 mx-auto max-w-3xl px-6 pb-24 pt-14">
+    <div class="mb-9 text-center">
+      <p class="text-xs uppercase tracking-[0.28em] text-champagne-400">Private Membership</p>
+      <h1 class="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Identity Enrollment</h1>
+      <p class="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-zinc-400">
+        Enrollment creates a Passkey (fingerprint, Face ID, or PIN) on this device along with an ES256 identity key pair.
+        Your private key stays in this browser; the server receives only the public key and can never present your credential on your behalf.
+      </p>
+    </div>
+
+    <div id="env-banner" class="mb-6 hidden rounded-xl border px-4 py-3 text-sm leading-relaxed"></div>
+
+    <section class="glass rounded-2xl p-7 sm:p-9">
+      <div class="grid gap-5 sm:grid-cols-2">
+        <div class="sm:col-span-2">
+          <label for="invite_code" class="mb-2 block text-xs font-medium tracking-wide text-zinc-400">Invitation Code</label>
+          <input id="invite_code" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="INVITE-XXXX-XXXX" class="field-input text-center uppercase tracking-[0.12em]">
+        </div>
+        <div class="sm:col-span-2">
+          <label for="email" class="mb-2 block text-xs font-medium tracking-wide text-zinc-400">Email Address</label>
+          <input id="email" type="email" autocomplete="email" placeholder="you@example.com" class="field-input">
+        </div>
+      </div>
+
+      <div class="mt-7 flex flex-wrap items-center justify-center gap-3">
+        <button id="submit" type="button" class="metal-btn min-w-[12rem]">
+          <span id="submitSpinner" class="spinner"></span>
+          <span id="submitLabel">Identity Enrollment</span>
+        </button>
+        <button id="retry" type="button" disabled class="ghost-btn min-w-[10rem]">
+          <span id="retrySpinner" class="spinner spinner-light"></span>
+          <span>Retry Passkey Binding</span>
+        </button>
+      </div>
+
+      <!-- Stepper: data-step values map strictly to setStep() in the script -->
+      <ol class="steps mt-10" id="steps">
+        <li data-step="0"><span class="dot">1</span><span class="txt">Create Account</span></li>
+        <li data-step="1"><span class="dot">2</span><span class="txt">Generate ES256 Key</span></li>
+        <li data-step="2"><span class="dot">3</span><span class="txt">Verify Fingerprint / Face ID</span></li>
+        <li data-step="3"><span class="dot">4</span><span class="txt">Complete Binding</span></li>
+      </ol>
+
+      <div id="result"></div>
+
+      <!-- Members' Lounge entry shown immediately on success (just below the status card) -->
+      <div id="successCta" class="success-cta-wrap mt-5" style="display:none">
+        <a href="/dashboard" class="success-cta">
+          <span>Enter the Members' Lounge</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6 6 6-6 6"/></svg>
+        </a>
+        <p class="mt-3 text-center text-[11px] text-zinc-500">Browse the member directory and send connection requests</p>
+      </div>
+
+    </section>
+
+    <p class="mt-8 text-center text-xs text-zinc-500">
+      Enrollment complete? Visit the <a href="/verify" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Independent Verification</a> page
+      <span class="mx-2 text-zinc-700">·</span>
+      <a href="/dashboard" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Members' Lounge</a>
+    </p>
+  </main>
+
+  <footer class="relative z-10 border-t border-white/[0.07]">
+    <div class="mx-auto max-w-3xl px-6 py-7 text-center text-xs tracking-[0.14em] text-zinc-600">
+      VETTED ROOM · Your keys never leave your device.
+    </div>
+    <nav aria-label="Legal" class="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-x-6 gap-y-2 px-6 pb-7 text-xs text-zinc-500">
+      <a href="/about" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">About Us</a>
+      <a href="/privacy" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Privacy Policy</a>
+      <a href="/terms" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Terms of Service</a>
+      <a href="/refund" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Refund Policy</a>
+      <a href="mailto:support@thevettedroom.com" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">support@thevettedroom.com</a>
+    </nav>
+  </footer>
+
+<script>
+"use strict";
+
+/* ------------------------------------------------------------------ *
+ * Configuration & constants
+ * ------------------------------------------------------------------ */
+const API = {
+  register: "/api/v1/user/register",
+  enrollOptions: "/api/v1/auth/passkey/enroll/options",
+  enroll: "/api/v1/auth/passkey/enroll",
+};
+
+const DB_NAME = "vettedroom";
+const DB_STORE = "holder-keys";
+
+/* ------------------------------------------------------------------ *
+ * Encoding utilities: base64url <-> Uint8Array
+ * All WebAuthn binary fields (challenge, user.id, clientDataJSON, ...)
+ * travel as base64url strings in JSON and must be converted explicitly.
+ * ------------------------------------------------------------------ */
+function b64urlToBytes(value) {
+  const s = String(value).replace(/-/g, "+").replace(/_/g, "/");
+  const padded = s + "=".repeat((4 - (s.length % 4)) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToB64url(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/* ------------------------------------------------------------------ *
+ * IndexedDB: store the holder private key as JWK
+ * Kept locally only, keyed by user_id. The server never receives it.
+ * Note: this is an MVP approach (the key is exportable and carries XSS risk);
+ * production should use a non-extractable CryptoKey with a strict CSP.
+ * ------------------------------------------------------------------ */
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(DB_STORE)) {
+        db.createObjectStore(DB_STORE, { keyPath: "userId" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveHolderPrivateKey(userId, privateJwk, publicJwk) {
+  const db = await openDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readwrite");
+    tx.objectStore(DB_STORE).put({
+      userId,
+      privateJwk,
+      publicJwk,
+      createdAt: new Date().toISOString(),
+    });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+/* ------------------------------------------------------------------ *
+ * UI helpers
+ * ------------------------------------------------------------------ */
+const el = {
+  banner: document.getElementById("env-banner"),
+  invite: document.getElementById("invite_code"),
+  email: document.getElementById("email"),
+  submit: document.getElementById("submit"),
+  submitLabel: document.getElementById("submitLabel"),
+  submitSpinner: document.getElementById("submitSpinner"),
+  retry: document.getElementById("retry"),
+  retrySpinner: document.getElementById("retrySpinner"),
+  steps: document.getElementById("steps"),
+  result: document.getElementById("result"),
+};
+
+const ICON_OK = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>';
+const ICON_BAD = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M10.3 3.9 2.4 17.4A2 2 0 0 0 4.1 20.4h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>';
+
+function showBanner(kind, text) {
+  el.banner.className = "mb-6 block rounded-xl border px-4 py-3 text-sm leading-relaxed " +
+    (kind === "bad"
+      ? "border-rose-500/30 bg-rose-500/[0.08] text-rose-200"
+      : "border-amber-500/30 bg-amber-500/[0.08] text-amber-200");
+  el.banner.textContent = text;
+}
+
+function setStep(index, state) {
+  const node = el.steps.querySelector('[data-step="' + index + '"]');
+  if (!node) return;
+  node.classList.remove("active", "done", "fail");
+  if (state) node.classList.add(state);
+}
+
+function resetSteps() {
+  for (let i = 0; i < 4; i += 1) setStep(i, null);
+}
+
+function showResult(kind, title, lines) {
+  el.result.className = kind;
+  el.result.textContent = "";
+  const t = document.createElement("div");
+  t.className = "title";
+  t.innerHTML = (kind === "ok" ? ICON_OK : ICON_BAD) + "<span></span>";
+  t.querySelector("span").textContent = title;
+  el.result.appendChild(t);
+  if (lines && lines.length) {
+    const dl = document.createElement("dl");
+    lines.forEach(([k, v]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = k;
+      const dd = document.createElement("dd");
+      dd.textContent = v;
+      dl.appendChild(dt);
+      dl.appendChild(dd);
+    });
+    el.result.appendChild(dl);
+  }
+  // Show the golden CTA directly below on success; hide it in every other state
+  const cta = document.getElementById("successCta");
+  if (cta) cta.style.display = kind === "ok" ? "block" : "none";
+}
+
+function showError(message, detail) {
+  const lines = detail ? [["Details", detail]] : null;
+  showResult("bad", message, lines);
+}
+
+function clearResult() {
+  el.result.className = "";
+  el.result.textContent = "";
+  const cta = document.getElementById("successCta");
+  if (cta) cta.style.display = "none";
+}
+
+function setBusy(busy, label) {
+  el.submit.disabled = busy;
+  el.retry.disabled = busy || !state.enrollmentToken;
+  el.submitLabel.textContent = busy ? label || "Processing…" : "Identity Enrollment";
+  el.submitSpinner.style.display = busy ? "inline-block" : "none";
+  el.retrySpinner.style.display = busy ? "inline-block" : "none";
+}
+
+/* ------------------------------------------------------------------ *
+ * Global state (tokens stay in memory, never in localStorage)
+ * ------------------------------------------------------------------ */
+const state = {
+  enrollmentToken: null,
+  userId: null,
+  sessionToken: null,
+};
+
+/* ------------------------------------------------------------------ *
+ * HTTP helper: tolerate both backend error shapes
+ * HTTPException -> {"detail": "..."}; passkey routes -> {"error": "..."}
+ * ------------------------------------------------------------------ */
+async function postJson(url, body, okStatus) {
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch (_) {
+    data = null;
+  }
+  const expected = okStatus || 200;
+  if (!resp.ok || (resp.status !== expected && resp.status !== 200)) {
+    const code =
+      (data && (data.error || data.detail)) || ("HTTP " + resp.status);
+    const err = new Error(typeof code === "string" ? code : JSON.stringify(code));
+    err.status = resp.status;
+    err.payload = data;
+    throw err;
+  }
+  return data;
+}
+
+const ERROR_TEXT = {
+  invite_code_not_found: "Invalid invitation code.",
+  invite_code_inactive: "Invitation code is inactive",
+  invite_code_expired: "Invitation code has expired",
+  invite_code_exhausted: "Invitation code has been fully redeemed",
+  email_already_registered: "This email address is already registered",
+  enrollment_token_invalid: "Enrollment credential has expired (over 10 minutes or already used). Please enroll again.",
+  enrollment_token_mismatch: "Enrollment credential does not belong to this account",
+  holder_jwk_must_be_es256: "Identity public key must be ES256 (P-256)",
+  holder_jwk_must_not_contain_private_key: "Private key component detected — upload rejected",
+  holder_jwk_not_object: "Your identity key could not be read. Please enroll again.",
+  malformed_client_data: "This browser returned an unexpected Passkey response. Please try again.",
+  challenge_expired_or_replayed: "This enrollment request has expired. Please start again.",
+  challenge_user_missing: "Your enrollment could not be matched to an account. Please start again.",
+  challenge_user_mismatch: "This Passkey does not belong to the enrolling account.",
+  passkey_not_registered: "This Passkey is not registered yet. Please enroll first.",
+  invalid_payload: "Malformed request",
+};
+
+function humanError(err) {
+  const raw = (err && err.message) || "";
+  // Dynamic holder-key validation codes share one member-facing message.
+  if (/^holder_jwk_(missing|invalid)_/.test(raw)) {
+    return "Your identity key could not be accepted. Please try enrolling again.";
+  }
+  return window.vrSafeMessage(err, ERROR_TEXT);
+}
+
+/* ------------------------------------------------------------------ *
+ * Environment check: WebAuthn is available only in secure contexts
+ * ------------------------------------------------------------------ */
+function checkEnvironment() {
+  const { protocol, hostname } = window.location;
+
+  if (!window.isSecureContext) {
+    showBanner(
+      "bad",
+      "This page is not running in a secure context, so WebAuthn cannot work. Please open it at https://thevettedroom.com (or http://localhost:8001 for local development) — never via file://."
+    );
+    el.submit.disabled = true;
+    return false;
+  }
+  if (!("credentials" in navigator) || !navigator.credentials.create) {
+    showBanner("bad", "This browser does not support WebAuthn. Please use the latest Chrome, Edge, or Safari.");
+    el.submit.disabled = true;
+    return false;
+  }
+  if (!window.crypto || !window.crypto.subtle) {
+    showBanner("bad", "WebCrypto is unavailable on this page (possibly due to a non-secure context), so your identity key cannot be generated.");
+    el.submit.disabled = true;
+    return false;
+  }
+
+  if (hostname !== "localhost" && hostname !== "127.0.0.1" && protocol !== "https:") {
+    showBanner(
+      "bad",
+      "WebAuthn requires a secure context (HTTPS, localhost, or 127.0.0.1). Current host: " + hostname
+    );
+    el.submit.disabled = true;
+    return false;
+  }
+
+  if (hostname === "127.0.0.1") {
+    showBanner(
+      "warn",
+      "You are enrolling through 127.0.0.1. If the backend's WEBAUTHN_ORIGIN is set to http://localhost:8001, " +
+        "the browser will reject this Passkey operation. Please keep the two consistent."
+    );
+  }
+  return true;
+}
+
+/* ------------------------------------------------------------------ *
+ * Step 2: Generate the holder ES256 key pair
+ * ------------------------------------------------------------------ */
+async function generateHolderKey() {
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true, // Must be extractable: the public key has to be sent to the server
+    ["sign", "verify"]
+  );
+  const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
+  const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
+
+  // Keep only standard public fields; do not upload key_ops / ext or other extraneous properties
+  const holderPublicJwk = {
+    kty: publicJwk.kty,
+    crv: publicJwk.crv,
+    x: publicJwk.x,
+    y: publicJwk.y,
+  };
+
+  // Public key fingerprint: the first 16 base64url characters of SHA-256(x || y), for easy verification
+  const rawX = b64urlToBytes(publicJwk.x);
+  const rawY = b64urlToBytes(publicJwk.y);
+  const concat = new Uint8Array(rawX.length + rawY.length);
+  concat.set(rawX, 0);
+  concat.set(rawY, rawX.length);
+  const digest = await crypto.subtle.digest("SHA-256", concat);
+  const fingerprint = bytesToB64url(digest).slice(0, 16);
+
+  return { keyPair, privateJwk, holderPublicJwk, fingerprint };
+}
+
+/* ------------------------------------------------------------------ *
+ * Step 3: turn backend options into navigator.credentials.create input
+ * The server already returns a publicKey object (rp/user/challenge/...),
+ * but binary fields are base64url strings and must be restored to ArrayBuffers.
+ * ------------------------------------------------------------------ */
+function toCreationOptions(options) {
+  const publicKey = {
+    rp: options.rp,
+    user: {
+      id: b64urlToBytes(options.user.id),
+      name: options.user.name,
+      displayName: options.user.displayName || options.user.name,
+    },
+    challenge: b64urlToBytes(options.challenge),
+    pubKeyCredParams: options.pubKeyCredParams,
+    timeout: options.timeout || 60000,
+    attestation: "none", // Do not collect hardware-identifying information
+    authenticatorSelection: options.authenticatorSelection || {
+      userVerification: "required",
+      requireResidentKey: false,
+    },
+  };
+  if (Array.isArray(options.excludeCredentials) && options.excludeCredentials.length) {
+    publicKey.excludeCredentials = options.excludeCredentials.map((c) => ({
+      type: c.type || "public-key",
+      id: b64urlToBytes(c.id),
+      transports: c.transports,
+    }));
+  }
+  return publicKey;
+}
+
+/* ------------------------------------------------------------------ *
+ * Step 4: serialize the PublicKeyCredential into backend-readable JSON
+ * parse_registration_credential_json expects:
+ * id / rawId / type / response.clientDataJSON / response.attestationObject
+ * ------------------------------------------------------------------ */
+function serializeRegistrationCredential(credential) {
+  const response = credential.response;
+  const serialized = {
+    id: credential.id,
+    rawId: bytesToB64url(credential.rawId),
+    type: credential.type,
+    response: {
+      clientDataJSON: bytesToB64url(response.clientDataJSON),
+      attestationObject: bytesToB64url(response.attestationObject),
+    },
+  };
+  if (typeof response.getTransports === "function") {
+    try {
+      serialized.response.transports = response.getTransports();
+    } catch (_) {
+      /* Unsupported in some browsers — safe to ignore */
+    }
+  }
+  if (typeof credential.getClientExtensionResults === "function") {
+    try {
+      serialized.clientExtensionResults = credential.getClientExtensionResults();
+    } catch (_) {
+      /* Ignore */
+    }
+  }
+  return serialized;
+}
+
+/* ------------------------------------------------------------------ *
+ * Main flow
+ * ------------------------------------------------------------------ */
+async function createAccount() {
+  const invite_code = el.invite.value.trim();
+  const email = el.email.value.trim();
+
+  if (!invite_code) return showError("Please enter your invitation code");
+  if (!email || !email.includes("@")) return showError("Please enter a valid email address");
+
+  resetSteps();
+  clearResult();
+  setBusy(true, "Enrolling…");
+  setStep(0, "active");
+
+  try {
+    const data = await postJson(
+      API.register,
+      { invite_code, email },
+      201
+    );
+    state.enrollmentToken = data.enrollment_token;
+    state.userId = data.user_id;
+    setStep(0, "done");
+    // Allow a binding retry as soon as enrollment succeeds — if the Passkey prompt is cancelled, no re-enrollment is needed
+    el.retry.disabled = false;
+    setBusy(true, "Creating your identity…");
+    await bindPasskey(true);
+  } catch (err) {
+    setStep(0, "fail");
+    showError("Enrollment failed", humanError(err));
+    setBusy(false);
+  }
+}
+
+async function bindPasskey(skipAccountStep) {
+  if (!state.enrollmentToken) {
+    return showError("Enrollment credential is missing. Please complete enrollment first.");
+  }
+
+  if (!skipAccountStep) {
+    resetSteps();
+    clearResult();
+    setBusy(true, "Creating your identity…");
+    setStep(0, "done");
+  }
+
+  try {
+    // ---- 1) Fetch the registration challenge ----
+    const optionResp = await postJson(API.enrollOptions, {
+      enrollment_token: state.enrollmentToken,
+    });
+
+    // ---- 2) Generate the holder key pair ----
+    setStep(1, "active");
+    const { privateJwk, holderPublicJwk, fingerprint } = await generateHolderKey();
+    setStep(1, "done");
+
+    // ---- 3) Prompt for the Passkey ----
+    setStep(2, "active");
+    setBusy(true, "Please verify in the dialog…");
+    let credential;
+    try {
+      credential = await navigator.credentials.create({
+        publicKey: toCreationOptions(optionResp.options),
+      });
+    } catch (err) {
+      setStep(2, "fail");
+      if (err && err.name === "NotAllowedError") {
+        throw new Error("Passkey operation cancelled or verification timed out (60 seconds). Use \"Retry Passkey Binding\" to try again.");
+      }
+      if (err && err.name === "InvalidStateError") {
+        throw new Error("This device already has a Passkey for this account. Use another device, or delete the existing Passkey in your system settings and try again.");
+      }
+      if (err && err.name === "SecurityError") {
+        throw new Error("Security check failed: make sure the access domain matches the backend WEBAUTHN_ORIGIN / RP_ID.");
+      }
+      throw err;
+    }
+    if (!credential) throw new Error("No Passkey credential was returned");
+    setStep(2, "done");
+
+    // ---- 4) Bind ----
+    setStep(3, "active");
+    const credentialJson = serializeRegistrationCredential(credential);
+    const enrolled = await postJson(API.enroll, {
+      enrollment_token: state.enrollmentToken,
+      credential: credentialJson,
+      holder_public_jwk: holderPublicJwk,
+    });
+
+    // Persist the private key to IndexedDB (local only)
+    await saveHolderPrivateKey(enrolled.user_id, privateJwk, holderPublicJwk);
+    state.sessionToken = enrolled.session_token;
+    // The token was consumed server-side via GETDEL; clear it to prevent reuse
+    state.enrollmentToken = null;
+    el.retry.disabled = true;
+
+    try {
+      sessionStorage.setItem("vr_session_token", enrolled.session_token);
+    } catch (_) {
+      /* Storage may be unavailable in private mode; the main flow is unaffected */
+    }
+
+    setStep(3, "done");
+    showResult("ok", "Identity created", [
+      ["User ID", enrolled.user_id],
+      ["Holder public key fingerprint", fingerprint],
+      ["Private key stored in", "This browser's IndexedDB (vettedroom / holder-keys)"],
+      ["Session", "Session acquired (saved to sessionStorage, valid for 30 minutes)"],
+    ]);
+  } catch (err) {
+    const idx = [0, 1, 2, 3].find(
+      (i) => el.steps.querySelector('[data-step="' + i + '"]').classList.contains("active")
+    );
+    if (idx !== undefined) setStep(idx, "fail");
+    showError("Binding failed", humanError(err));
+  } finally {
+    setBusy(false);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Event bindings
+ * ------------------------------------------------------------------ */
+el.submit.addEventListener("click", () => {
+  if (!checkEnvironment()) return;
+  createAccount();
+});
+
+el.retry.addEventListener("click", () => {
+  if (!checkEnvironment()) return;
+  bindPasskey(false);
+});
+
+[el.invite, el.email].forEach((node) => {
+  node.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") el.submit.click();
+  });
+});
+
+// Pre-filled from the invitation link on the home page (does not affect enrollment logic)
+try {
+  var inviteParam = new URLSearchParams(location.search).get("invite");
+  if (inviteParam) el.invite.value = inviteParam;
+} catch (_) {}
+
+checkEnvironment();
+// For debugging: inspect current in-memory state from the console (excludes private keys)
+window.__vr = state;
+</script>
+</body>
+</html>

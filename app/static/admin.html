@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vetted Room — Private Administration</title>
+
+<script src="/static/vendor/vr-i18n.js"></script>
+<script src="/static/vendor/tailwind.3.4.17.js"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          champagne: {
+            300: "#f3dfb4",
+            400: "#d9b87f",
+            500: "#c19b5e",
+            600: "#9c7742"
+          }
+        },
+        fontFamily: {
+          display: ["Playfair Display", "Georgia", "serif"],
+          sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "Segoe UI",
+                 "Arial", "sans-serif"]
+        }
+      }
+    }
+  };
+</script>
+<style>
+  html, body { min-height: 100%; }
+  body { background: #09090b; color: #e4e4e7; }
+
+  .aurora {
+    background:
+      radial-gradient(58% 42% at 50% -8%, rgba(193,155,94,.14), transparent 72%),
+      radial-gradient(36% 30% at 88% 18%, rgba(255,255,255,.045), transparent 70%),
+      radial-gradient(40% 32% at 6% 78%, rgba(217,184,127,.045), transparent 70%);
+  }
+  .grain {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+  }
+  .glass {
+    background: rgba(255,255,255,.045);
+    border: 1px solid rgba(255,255,255,.10);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+  .glass-strong {
+    background: rgba(18,18,21,.86);
+    border: 1px solid rgba(255,255,255,.10);
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+  }
+  .hairline { border-color: rgba(255,255,255,.09); }
+
+  .field-input {
+    width: 100%;
+    border-radius: .9rem;
+    border: 1px solid rgba(255,255,255,.12);
+    background: rgba(9,9,11,.55);
+    padding: .8rem 1rem;
+    color: #e4e4e7;
+    font-size: .92rem;
+    line-height: 1.5;
+    transition: all .3s ease;
+  }
+  .field-input::placeholder { color: #71717a; }
+  .field-input:focus {
+    outline: none;
+    border-color: rgba(217,184,127,.6);
+    box-shadow: 0 0 0 3px rgba(193,155,94,.12), 0 0 22px rgba(193,155,94,.10);
+  }
+
+  .metal-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    border-radius: 9999px;
+    padding: .75rem 1.35rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+    color: #17150f;
+    background: linear-gradient(112deg, #a67c3d 0%, #e8d2a4 26%, #c8a45f 46%, #f0dcb0 60%, #a67c3d 100%);
+    background-size: 220% 100%;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 6px 22px rgba(193,155,94,.18);
+    transition: all .35s ease;
+  }
+  .metal-btn:hover:not(:disabled) {
+    background-position: 100% 0;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.65), 0 0 30px rgba(217,184,127,.38);
+    transform: translateY(-1px);
+  }
+  .metal-btn:disabled { opacity: .55; cursor: not-allowed; }
+
+  .ghost-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    border-radius: 9999px;
+    padding: .7rem 1.2rem;
+    font-weight: 500;
+    font-size: .9rem;
+    color: #d4d4d8;
+    border: 1px solid rgba(255,255,255,.16);
+    background: rgba(255,255,255,.035);
+    transition: all .35s ease;
+  }
+  .ghost-btn:hover:not(:disabled) {
+    color: #f3dfb4;
+    border-color: rgba(217,184,127,.45);
+    background: rgba(217,184,127,.07);
+    box-shadow: 0 0 22px rgba(193,155,94,.12);
+  }
+  .ghost-btn:disabled { opacity: .35; cursor: not-allowed; }
+  .danger-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    padding: .55rem 1rem;
+    font-size: .85rem;
+    color: #fca5a5;
+    border: 1px solid rgba(248,113,113,.25);
+    background: rgba(248,113,113,.06);
+    transition: all .3s ease;
+  }
+  .danger-btn:hover { background: rgba(248,113,113,.13); border-color: rgba(248,113,113,.45); }
+
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    padding: .7rem .9rem;
+    border-radius: .8rem;
+    font-size: .9rem;
+    color: #a1a1aa;
+    transition: all .3s ease;
+    cursor: pointer;
+  }
+  .nav-item:hover { color: #e4e4e7; background: rgba(255,255,255,.04); }
+  .nav-item.active {
+    color: #f3dfb4;
+    background: rgba(193,155,94,.10);
+    border: 1px solid rgba(217,184,127,.22);
+  }
+  .nav-dot { width: 6px; height: 6px; border-radius: 9999px; background: #52525b; }
+  .nav-item.active .nav-dot { background: #d9b87f; box-shadow: 0 0 10px rgba(217,184,127,.8); }
+
+  .stat-card {
+    border-radius: 1.1rem;
+    padding: 1rem 1.1rem;
+    background: rgba(255,255,255,.035);
+    border: 1px solid rgba(255,255,255,.08);
+  }
+  .stat-value { font-family: "Playfair Display", Georgia, serif; font-size: 1.65rem; line-height: 1; color: #f3dfb4; }
+  .stat-label { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: #71717a; }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 9999px;
+    padding: .22rem .6rem;
+    font-size: .72rem;
+    line-height: 1.2;
+    border: 1px solid rgba(255,255,255,.12);
+    background: rgba(255,255,255,.04);
+    color: #a1a1aa;
+    white-space: nowrap;
+  }
+  .pill.active { color: #f3dfb4; border-color: rgba(217,184,127,.35); background: rgba(193,155,94,.10); }
+  .pill.warn { color: #fcd34d; border-color: rgba(252,211,77,.28); background: rgba(252,211,77,.06); }
+  .pill.off { color: #71717a; }
+  .pill.tier { font-family: "Playfair Display", Georgia, serif; color: #f3dfb4; border-color: rgba(217,184,127,.32); }
+
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: left;
+    font-size: .68rem;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: #71717a;
+    font-weight: 500;
+    padding: .75rem 1rem;
+    border-bottom: 1px solid rgba(255,255,255,.08);
+    white-space: nowrap;
+  }
+  td {
+    padding: .82rem 1rem;
+    font-size: .88rem;
+    color: #d4d4d8;
+    border-bottom: 1px solid rgba(255,255,255,.055);
+    vertical-align: middle;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover td { background: rgba(255,255,255,.022); }
+
+  .spinner {
+    width: 14px; height: 14px;
+    border: 2px solid rgba(255,255,255,.22);
+    border-top-color: #d9b87f;
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .empty {
+    padding: 3rem 1rem;
+    text-align: center;
+    color: #71717a;
+    font-size: .9rem;
+  }
+  .toast {
+    position: fixed;
+    right: 1.25rem;
+    bottom: 1.25rem;
+    z-index: 80;
+    max-width: min(380px, calc(100vw - 2.5rem));
+    border-radius: .9rem;
+    padding: .85rem 1.1rem;
+    font-size: .88rem;
+    color: #e4e4e7;
+    background: rgba(24,24,27,.94);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 18px 50px rgba(0,0,0,.55);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: all .3s ease;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.ok { border-color: rgba(217,184,127,.42); }
+  .toast.err { border-color: rgba(248,113,113,.42); color: #fecaca; }
+</style>
+  <script src="/static/vendor/vr-cookie-consent.js" defer></script>
+</head>
+
+<body class="font-sans antialiased selection:bg-champagne-500/30">
+<div class="aurora pointer-events-none fixed inset-0 -z-20"></div>
+<div class="grain pointer-events-none fixed inset-0 -z-10 opacity-60"></div>
+
+<!-- Unlock gate -->
+<section id="gate" class="min-h-screen flex items-center justify-center px-5">
+  <div class="glass w-full max-w-md rounded-3xl px-7 py-9 shadow-2xl">
+    <div class="flex items-center justify-center gap-3">
+      <div class="w-10 h-10 rounded-full border border-champagne-500/40 flex items-center justify-center font-display text-champagne-300">V</div>
+      <div class="w-10 h-10 rounded-full border border-champagne-500/40 flex items-center justify-center font-display text-champagne-300">R</div>
+    </div>
+    <h1 class="mt-6 text-center font-display text-2xl tracking-wide text-zinc-100">Administration</h1>
+    <p class="mt-2 text-center text-xs tracking-[.2em] text-zinc-500 uppercase">Restricted access</p>
+
+    <div class="mt-8 space-y-3">
+      <label for="tokenInput" class="block text-xs tracking-[.14em] text-zinc-500 uppercase">Admin Token</label>
+      <input id="tokenInput" type="password" autocomplete="off" spellcheck="false"
+             class="field-input mono" placeholder="Bearer token">
+      <div id="gateError" class="hidden text-xs text-red-300"></div>
+      <button id="unlockBtn" class="metal-btn w-full mt-2">
+        <span class="spinner hidden" id="unlockSpin"></span>
+        <span id="unlockLabel">Unlock Console</span>
+      </button>
+    </div>
+
+    <p class="mt-6 text-center text-[11px] leading-relaxed text-zinc-600">
+      The token is stored only in this tab's session and expires the moment the tab is closed.<br>
+      Never paste your token into any third-party page.
+    </p>
+  </div>
+</section>
+
+<!-- Console -->
+<section id="app" class="hidden min-h-screen">
+  <div class="flex flex-col md:flex-row min-h-screen">
+    <aside class="glass-strong md:w-64 shrink-0 border-b md:border-b-0 md:border-r hairline px-4 py-5 md:py-7">
+      <div class="flex items-center justify-between md:justify-start gap-3">
+        <div class="flex items-center gap-2">
+          <div class="w-9 h-9 rounded-full border border-champagne-500/40 flex items-center justify-center font-display text-champagne-300 text-sm">VR</div>
+          <div>
+            <div class="font-display text-base text-zinc-100 leading-none">Vetted Room</div>
+            <div class="text-[10px] tracking-[.22em] text-zinc-500 mt-1">ADMIN CONSOLE</div>
+          </div>
+        </div>
+        <button id="logoutBtn" type="button" translate="no" class="notranslate md:hidden text-[11px] text-zinc-500 hover:text-champagne-300">Sign Out</button>
+      </div>
+
+      <nav class="mt-6 flex md:flex-col gap-1 overflow-x-auto">
+        <button class="nav-item" data-view="overview"><span class="nav-dot"></span>Overview</button>
+        <button class="nav-item active" data-view="invites"><span class="nav-dot"></span>Invitation Codes</button>
+        <button class="nav-item" data-view="members"><span class="nav-dot"></span>Members</button>
+        <button class="nav-item" data-view="connections"><span class="nav-dot"></span>Connection Requests <span id="pendingCount" class="pill ml-auto hidden">0</span></button>
+      </nav>
+
+      <div class="hidden md:block mt-auto pt-10">
+        <div class="hairline border-t pt-4">
+          <div class="text-[10px] tracking-[.18em] text-zinc-600 uppercase">Session</div>
+          <div class="mt-2 flex items-center gap-2 text-xs text-zinc-500">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400/80"></span>
+            Token loaded
+          </div>
+          <button id="logoutBtnDesktop" type="button" translate="no" class="notranslate ghost-btn w-full mt-4 text-xs py-2">Sign Out</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="flex-1 min-w-0 px-4 py-6 md:px-9 md:py-9">
+      <header class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 id="viewTitle" class="font-display text-2xl md:text-3xl text-zinc-100">Overview</h2>
+          <p id="viewDesc" class="mt-2 text-xs md:text-sm text-zinc-500">Aggregate growth, revenue, and tier distribution — no personal data</p>
+        </div>
+        <button id="refreshBtn" class="ghost-btn text-xs py-2">
+          <span id="refreshSpin" class="spinner hidden"></span>Refresh
+        </button>
+      </header>
+
+      <div id="content" class="mt-7"></div>
+    </main>
+  </div>
+</section>
+
+<!-- Shared modal -->
+<div id="modal" class="hidden fixed inset-0 z-50 items-center justify-center px-4">
+  <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" data-close-modal></div>
+  <div class="glass-strong relative w-full max-w-lg rounded-2xl p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <h3 id="modalTitle" class="font-display text-xl text-zinc-100"></h3>
+        <p id="modalDesc" class="mt-1 text-xs text-zinc-500"></p>
+      </div>
+      <button class="text-zinc-500 hover:text-champagne-300 text-xl leading-none" data-close-modal>&times;</button>
+    </div>
+    <div id="modalBody" class="mt-5"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var TOKEN_KEY = "vr_admin_token";
+
+  // Auth generation: a boot() request using a stale token must never resolve
+  // after the user unlocks and overwrite the successful state (real race).
+  var authGeneration = 0;
+
+  function clearStoredToken() {
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (_) { /* private mode */ }
+  }
+  function storeToken(value) {
+    try { sessionStorage.setItem(TOKEN_KEY, value); } catch (_) { /* private mode */ }
+  }
+  function readStoredToken() {
+    try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch (_) { return ""; }
+  }
+
+  var state = {
+    token: "",
+    auditEnabled: false,
+    view: "overview",
+    metrics: null,
+    invites: { items: [], stats: {} },
+    members: { items: [], total: 0 },
+    pending: { items: [], total: 0 }
+  };
+
+  var TITLES = {
+    overview: ["Overview", "Aggregate growth, revenue, and tier distribution — no personal data"],
+    invites: ["Invitation Codes", "Generate, review, and monitor invitation code usage"],
+    members: ["Members", "Redacted identity, membership tier, and public key fingerprint"],
+    connections: ["Connection Requests", "Resolve pending connection requests on behalf of target members"]
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function safe(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function shortId(value) {
+    var s = String(value || "");
+    return s.length > 12 ? s.slice(0, 8) + "…" + s.slice(-4) : s;
+  }
+  function fmtTime(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return safe(iso);
+    return d.toLocaleString("en-GB", { hour12: false });
+  }
+  function statusPill(status) {
+    var map = {
+      active: ["Active", "active"],
+      exhausted: ["Exhausted", "warn"],
+      expired: ["Expired", "off"],
+      inactive: ["Inactive", "off"]
+    };
+    var item = map[status] || [safe(status || "—"), "off"];
+    return '<span class="pill ' + item[1] + '">' + item[0] + "</span>";
+  }
+  function tierBadge(tier) {
+    if (tier === "A8" || tier === "A9") {
+      return '<span class="pill tier">Tier ' + tier + "</span>";
+    }
+    return '<span class="pill">—</span>';
+  }
+  function toast(message, kind) {
+    var node = $("toast");
+    node.textContent = message;
+    node.className = "toast show " + (kind === "err" ? "err" : "ok");
+    window.clearTimeout(toast._timer);
+    toast._timer = window.setTimeout(function () {
+      node.className = "toast";
+    }, 3200);
+  }
+  function setBusy(button, spinId, labelId, busy, busyText) {
+    if (spinId) $(spinId).classList.toggle("hidden", !busy);
+    if (labelId) $(labelId).textContent = busy ? busyText : "Unlock Console";
+    if (button) button.disabled = !!busy;
+  }
+
+  var ADMIN_TEXT = {
+    refresh_failed: "Could not refresh data. Please try again.",
+    generate_failed: "Could not generate invitation codes. Please try again.",
+    operation_failed: "We could not complete that request. Please try again.",
+    audit_failed: "Could not load the audit trail. Please try again.",
+    request_failed: "We could not complete that request. Please try again."
+  };
+
+  function showGate(code) {
+    $("app").classList.add("hidden");
+    $("gate").classList.remove("hidden");
+    var box = $("gateError");
+    if (code) {
+      var messages = {
+        admin_unauthorized: "This token is invalid or has expired. Please try again.",
+        admin_not_configured: "ADMIN_TOKEN is not configured on the server. Please contact your administrator.",
+        network_error: "Unable to reach the server. Please check your connection or service status."
+      };
+      box.textContent = window.vrSafeMessage(code, messages);
+      box.classList.remove("hidden");
+    } else {
+      box.classList.add("hidden");
+    }
+    $("tokenInput").focus();
+  }
+
+  function hideGate() {
+    $("gate").classList.add("hidden");
+    $("app").classList.remove("hidden");
+  }
+
+  async function api(path, options) {
+    options = options || {};
+    var headers = { "Authorization": "Bearer " + state.token };
+    if (options.headers) {
+      Object.keys(options.headers).forEach(function (k) { headers[k] = options.headers[k]; });
+    }
+    if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+
+    var response;
+    try {
+      response = await fetch(path, Object.assign({}, options, { headers: headers }));
+    } catch (e) {
+      var net = new Error("network_error");
+      net.code = "network_error";
+      throw net;
+    }
+    var data = {};
+    try { data = await response.json(); } catch (e) {}
+    if (!response.ok) {
+      var code = data.error || data.detail || ("http_" + response.status);
+      var err = new Error(typeof code === "string" ? code : "request_failed");
+      err.code = code;
+      err.status = response.status;
+      // Fix: never bounce to gate here. Any endpoint's 401 (including data
+      // loading) is thrown to the caller; only the /admin/session probe 401
+      // means an invalid token. Previously any loadAll() 401 kicked an
+      // already-verified user back to the gate and falsely showed "token invalid".
+      throw err;
+    }
+    return data;
+  }
+
+  function openModal(title, desc, html) {
+    $("modalTitle").textContent = title;
+    $("modalDesc").textContent = desc || "";
+    $("modalBody").innerHTML = html;
+    $("modal").classList.remove("hidden");
+    $("modal").classList.add("flex");
+  }
+  function closeModal() {
+    $("modal").classList.add("hidden");
+    $("modal").classList.remove("flex");
+  }
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      toast("Copied to clipboard", "ok");
+    } catch (e) {
+      toast("Copy failed — please select the text manually", "err");
+    }
+  }
+
+  function renderOverview() {
+    var m = state.metrics;
+    if (!m) {
+      $("content").innerHTML = '<div class="empty">Loading overview…</div>';
+      return;
+    }
+    var reg = m.registrations || {}, paid = m.paid || {}, tiers = m.tiers || {};
+    var cards = [
+      ["Registrations today", reg.today || 0],
+      ["Total registrations", reg.total || 0],
+      ["Paid members", paid.users || 0],
+      ["Paid orders", paid.orders || 0],
+      ["Tier A8", tiers.A8 || 0],
+      ["Tier A9", tiers.A9 || 0]
+    ];
+    var grid = cards.map(function (c) {
+      return '<div class="glass rounded-2xl p-5">' +
+        '<div class="stat-value">' + safe(c[1]) + "</div>" +
+        '<div class="stat-label mt-2">' + safe(c[0]) + "</div></div>";
+    }).join("");
+    $("content").innerHTML =
+      '<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">' + grid + "</div>" +
+      '<div class="glass rounded-2xl p-5 mt-5">' +
+        '<div class="text-[11px] tracking-[.18em] text-zinc-600 uppercase">Verified holders</div>' +
+        '<p class="mt-2 text-sm text-zinc-400">' + safe(tiers.verified_total || 0) +
+          " members currently hold an active, unexpired credential. Tier counts use the same rule as the member directory." +
+        "</p>" +
+      "</div>" +
+      '<p class="mt-4 text-[11px] leading-relaxed text-zinc-600">' +
+        "Aggregate counts only. No email addresses, asset amounts, or per-member financial detail are exposed on this screen." +
+        (m.generated_at ? " Snapshot: " + safe(m.generated_at) + "." : "") +
+      "</p>";
+  }
+
+  function renderShell() {
+    var stats = state.invites.stats || {};
+    var cards = [
+      ["Total", stats.total || 0],
+      ["Active", stats.active || 0],
+      ["Exhausted", stats.exhausted || 0],
+      ["Expired / Inactive", (stats.expired || 0) + (stats.inactive || 0)]
+    ];
+    var statsHtml = cards.map(function (c) {
+      return '<div class="stat-card"><div class="stat-value">' + safe(c[1]) +
+        '</div><div class="stat-label mt-2">' + c[0] + "</div></div>";
+    }).join("");
+
+    var rows = state.invites.items || [];
+    var tableHtml = rows.length ? (
+      '<div class="table-wrap"><table><thead><tr>' +
+      "<th>Invitation Code</th><th>Used / Total</th><th>Status</th><th>Expires</th><th>Created</th>" +
+      "</tr></thead><tbody>" +
+      rows.map(function (item) {
+        var percent = item.max_uses ? Math.min(100, Math.round(item.used_count * 100 / item.max_uses)) : 0;
+        return "<tr>" +
+          '<td class="mono text-champagne-300">' + safe(item.code) + "</td>" +
+          '<td><div class="flex items-center gap-3"><span class="mono text-xs">' +
+            safe(item.used_count) + " / " + safe(item.max_uses) + "</span>" +
+            '<span class="h-1 w-20 rounded-full bg-white/10 overflow-hidden inline-block">' +
+            '<span class="block h-full bg-champagne-500/70" style="width:' + percent + '%"></span>' +
+          "</span></div></td>" +
+          "<td>" + statusPill(item.status) + "</td>" +
+          '<td class="text-xs text-zinc-500">' + fmtTime(item.expires_at) + "</td>" +
+          '<td class="text-xs text-zinc-500">' + fmtTime(item.created_at) + "</td>" +
+          "</tr>";
+      }).join("") + "</tbody></table></div>"
+    ) : '<div class="empty">No invitation codes yet — generate a batch below.</div>';
+
+    var formHtml =
+      '<form id="generateForm" class="glass rounded-2xl p-5 md:p-6">' +
+        '<div class="flex items-center justify-between gap-4">' +
+          '<div><div class="text-sm text-zinc-200">Generate Invitation Codes</div>' +
+          '<div class="text-xs text-zinc-500 mt-1">Format: INVITE-XXXX-XXXX. Up to 100 codes per batch.</div></div>' +
+          '<button type="submit" id="generateBtn" class="metal-btn text-xs py-2">' +
+            '<span id="generateSpin" class="spinner hidden"></span>Generate</button>' +
+        '</div>' +
+        '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5">' +
+          '<label class="text-xs text-zinc-500">Quantity' +
+            '<input name="count" type="number" min="1" max="100" value="10" class="field-input mt-2"></label>' +
+          '<label class="text-xs text-zinc-500">Uses per Code (default 1)' +
+            '<input name="max_uses" type="number" min="1" max="1000" value="1" class="field-input mt-2"></label>' +
+          '<label class="text-xs text-zinc-500">Validity (days; leave blank for no expiry)' +
+            '<input name="expires_in_days" type="number" min="1" max="3650" placeholder="No expiry" class="field-input mt-2"></label>' +
+        '</div>' +
+      '</form>';
+
+    $("content").innerHTML =
+      '<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">' + statsHtml + "</div>" +
+      '<div class="glass rounded-2xl mt-5 overflow-hidden">' + tableHtml + "</div>" +
+      '<div class="mt-5">' + formHtml + "</div>";
+  }
+
+  function renderMembers() {
+    var rows = state.members.items || [];
+    var tableHtml = rows.length ? (
+      '<div class="table-wrap"><table><thead><tr>' +
+      "<th>Member ID</th><th>Email</th><th>Tier</th><th>Public Key Fingerprint</th><th>Joined</th>" +
+      (state.auditEnabled ? "<th>Audit</th>" : "") +
+      "</tr></thead><tbody>" +
+      rows.map(function (item) {
+        return "<tr>" +
+          '<td class="mono text-xs text-zinc-400" title="' + safe(item.id) + '">' + safe(shortId(item.id)) + "</td>" +
+          '<td class="text-xs">' + safe(item.email_masked) + "</td>" +
+          "<td>" + tierBadge(item.tier) + "</td>" +
+          '<td class="mono text-xs text-zinc-500">' + safe(item.public_key_fingerprint || "—") + "</td>" +
+          '<td class="text-xs text-zinc-500">' + fmtTime(item.created_at) + "</td>" +
+          (state.auditEnabled
+            ? '<td><button class="ghost-btn text-[11px] py-1 px-3" data-audit="' + safe(item.id) + '">View Messages</button></td>'
+            : "") +
+          "</tr>";
+      }).join("") + "</tbody></table></div>"
+    ) : '<div class="empty">No member records yet.</div>';
+
+    $("content").innerHTML =
+      '<div class="glass rounded-2xl overflow-hidden">' + tableHtml + "</div>" +
+      '<p class="mt-4 text-[11px] text-zinc-600">' +
+        "Privacy discipline: only redacted email addresses and public key fingerprints are shown. Private keys, raw credentials, and full email addresses never appear in this console." +
+      "</p>";
+  }
+
+  function renderConnections() {
+    var rows = state.pending.items || [];
+    var listHtml = rows.length ? (
+      '<div class="grid gap-3">' +
+      rows.map(function (item) {
+        var requester = item.requester || {};
+        var target = item.target || {};
+        function party(p, label) {
+          return '<div class="min-w-0">' +
+            '<div class="text-[10px] tracking-[.16em] text-zinc-600 uppercase">' + label + "</div>" +
+            '<div class="mt-1 flex items-center gap-2 flex-wrap">' +
+              tierBadge(p.tier) +
+              '<span class="text-xs text-zinc-300">' + safe(p.email_masked || "—") + "</span>" +
+              '<span class="mono text-[11px] text-zinc-600">' + safe(shortId(p.id)) + "</span>" +
+            "</div></div>";
+        }
+        return '<div class="glass rounded-2xl p-5">' +
+          '<div class="flex flex-wrap items-start justify-between gap-4">' +
+            '<div class="grid gap-4 sm:grid-cols-2 flex-1">' +
+              party(requester, "Requester") + party(target, "Target") +
+            "</div>" +
+            '<div class="flex items-center gap-2 shrink-0">' +
+              '<button class="metal-btn text-xs py-2" data-approve="' + safe(item.id) + '">Approve</button>' +
+              '<button class="danger-btn" data-decline="' + safe(item.id) + '">Decline</button>' +
+            "</div>" +
+          "</div>" +
+          '<div class="mt-4 hairline border-t pt-3 text-[11px] text-zinc-600">' +
+            "Requested: " + fmtTime(item.created_at) +
+          "</div>" +
+        "</div>";
+      }).join("") + "</div>"
+    ) : '<div class="glass rounded-2xl"><div class="empty">There are no pending connection requests.</div></div>';
+
+    $("content").innerHTML = listHtml;
+    var badge = $("pendingCount");
+    if (state.pending.total > 0) {
+      badge.textContent = state.pending.total;
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+  }
+
+  function render() {
+    if (state.view === "overview") renderOverview();
+    else if (state.view === "invites") renderShell();
+    else if (state.view === "members") renderMembers();
+    else renderConnections();
+  }
+
+  function showView(view) {
+    state.view = view;
+    document.querySelectorAll(".nav-item").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-view") === view);
+    });
+    $("viewTitle").textContent = TITLES[view][0];
+    $("viewDesc").textContent = TITLES[view][1];
+    render();
+  }
+
+  async function loadMetrics() {
+    state.metrics = await api("/api/v1/admin/metrics");
+    if (state.view === "overview") render();
+  }
+  async function loadInvites() {
+    state.invites = await api("/api/v1/admin/invites");
+    if (state.view === "invites") render();
+  }
+  async function loadMembers() {
+    state.members = await api("/api/v1/admin/members?limit=200");
+    if (state.view === "members") render();
+  }
+  async function loadPending() {
+    state.pending = await api("/api/v1/admin/connections/pending");
+    if (state.view === "connections") render();
+    else {
+      var badge = $("pendingCount");
+      if (state.pending.total > 0) {
+        badge.textContent = state.pending.total;
+        badge.classList.remove("hidden");
+      }
+    }
+  }
+  async function loadAll() {
+    // Data endpoints are independent: one failure must not return an unlocked
+    // session to the gate. A real expiry is caught by the next session probe.
+    var jobs = [loadMetrics, loadInvites, loadMembers, loadPending];
+    await Promise.all(jobs.map(function (job) {
+      return Promise.resolve().then(job).catch(function (e) {
+        if (e && e.code === "network_error") {
+          toast(window.vrSafeMessage("network_error", ADMIN_TEXT), "err");
+        }
+        // A single data endpoint 401/500 is skipped silently; cards show 0.
+      });
+    }));
+  }
+
+  async function unlock() {
+    var raw = $("tokenInput").value.trim();
+    if (!raw) {
+      $("gateError").textContent = "Please enter your Admin Token.";
+      $("gateError").classList.remove("hidden");
+      return;
+    }
+    var presented = raw.replace(/^Bearer\s+/i, "");
+    setBusy($("unlockBtn"), "unlockSpin", "unlockLabel", true, "Verifying…");
+    $("gateError").classList.add("hidden");
+
+    // A fresh unlock invalidates all in-flight auth requests.
+    var generation = ++authGeneration;
+    try {
+      state.token = presented;
+      // This is the only auth probe: its 401 alone means an invalid token.
+      var info = await api("/api/v1/admin/session");
+      if (generation !== authGeneration) return; // superseded by newer unlock/logout
+      state.auditEnabled = !!info.audit_enabled;
+      storeToken(presented);
+      hideGate();
+      showView("overview");
+      // Data load failures never bounce to gate: token is already verified.
+      await loadAll();
+    } catch (e) {
+      if (generation !== authGeneration) return;
+      state.token = "";
+      clearStoredToken();
+      // Map error type: network errors show network text; others (incl. probe 401)
+      showGate(e.code === "network_error" ? "network_error" : "admin_unauthorized");
+    } finally {
+      setBusy($("unlockBtn"), "unlockSpin", "unlockLabel", false);
+    }
+  }
+
+  function logout() {
+    authGeneration++; // invalidate any in-flight auth requests
+    state.token = "";
+    state.auditEnabled = false;
+    clearStoredToken();
+    $("tokenInput").value = "";
+    closeModal();
+    showGate();
+  }
+
+  async function refresh() {
+    var spin = $("refreshSpin");
+    spin.classList.remove("hidden");
+    $("refreshBtn").disabled = true;
+    try {
+      if (state.view === "invites") await loadInvites();
+      else if (state.view === "members") await loadMembers();
+      else await loadPending();
+      toast("Data refreshed", "ok");
+    } catch (e) {
+      toast(window.vrSafeMessage(e.code, ADMIN_TEXT), "err");
+    } finally {
+      spin.classList.add("hidden");
+      $("refreshBtn").disabled = false;
+    }
+  }
+
+  async function generate(form) {
+    var body = {
+      count: Number(form.count.value || 0),
+      max_uses: Number(form.max_uses.value || 0)
+    };
+    var days = form.expires_in_days.value.trim();
+    if (days) body.expires_in_days = Number(days);
+
+    var btn = $("generateBtn");
+    btn.disabled = true;
+    $("generateSpin").classList.remove("hidden");
+    try {
+      var result = await api("/api/v1/admin/invites/generate", {
+        method: "POST",
+        body: JSON.stringify(body)
+      });
+      await loadInvites();
+      var text = (result.codes || []).join("\n");
+      openModal(
+        result.created + " invitation codes generated",
+        "Store these securely. You can review them in the list after closing this dialog.",
+        '<textarea readonly class="field-input mono" rows="8">' + safe(text) + "</textarea>" +
+        '<button class="metal-btn w-full mt-4" id="copyCodesBtn">Copy All Codes</button>'
+      );
+      $("copyCodesBtn").addEventListener("click", function () { copyText(text); });
+      toast("Invitation codes generated", "ok");
+    } catch (e) {
+      toast(window.vrSafeMessage(e.code, ADMIN_TEXT), "err");
+    } finally {
+      btn.disabled = false;
+      $("generateSpin").classList.add("hidden");
+    }
+  }
+
+  async function resolveConnection(id, action) {
+    try {
+      var result = await api("/api/v1/admin/connections/" + encodeURIComponent(id) + "/" + action, {
+        method: "POST"
+      });
+      var word = action === "approve" ? "Connection request approved" : "Connection request declined";
+      toast(word + " (status: " + result.status + ")", "ok");
+      await loadPending();
+      await loadMembers();
+    } catch (e) {
+      toast(window.vrSafeMessage(e.code, ADMIN_TEXT), "err");
+    }
+  }
+
+  async function openAudit(userId) {
+    try {
+      var data = await api("/api/v1/admin/members/" + encodeURIComponent(userId) + "/messages?limit=200");
+      var rows = data.items || [];
+      var html = rows.length ? (
+        '<div class="space-y-2">' + rows.map(function (m) {
+          var outgoing = m.direction === "out";
+          return '<div class="rounded-xl border hairline px-4 py-3">' +
+            '<div class="flex items-center justify-between gap-3 text-[11px] text-zinc-500">' +
+              "<span>" + (outgoing ? "Sent" : "Received") + " · " + shortId(m.counterparty_id) + "</span>" +
+              "<span>" + fmtTime(m.created_at) + "</span>" +
+            "</div>" +
+            '<div class="mt-2 text-sm text-zinc-200 break-words">' + safe(m.content) + "</div>" +
+          "</div>";
+        }).join("") + "</div>"
+      ) : '<div class="empty">No messages yet.</div>';
+      openModal("Message Audit", data.total + " messages, most recent first", html);
+    } catch (e) {
+      toast(window.vrSafeMessage(e.code, ADMIN_TEXT), "err");
+    }
+  }
+
+  function bind() {
+    $("unlockBtn").addEventListener("click", unlock);
+    $("tokenInput").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") unlock();
+    });
+    $("logoutBtn").addEventListener("click", logout);
+    $("logoutBtnDesktop").addEventListener("click", logout);
+    $("refreshBtn").addEventListener("click", refresh);
+
+    document.querySelectorAll(".nav-item").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        showView(btn.getAttribute("data-view"));
+      });
+    });
+
+    document.addEventListener("click", function (e) {
+      var target = e.target;
+      if (target.hasAttribute && target.hasAttribute("data-close-modal")) closeModal();
+      var approve = target.closest && target.closest("[data-approve]");
+      if (approve) return resolveConnection(approve.getAttribute("data-approve"), "approve");
+      var decline = target.closest && target.closest("[data-decline]");
+      if (decline) return resolveConnection(decline.getAttribute("data-decline"), "decline");
+      var audit = target.closest && target.closest("[data-audit]");
+      if (audit) return openAudit(audit.getAttribute("data-audit"));
+    });
+
+    $("content").addEventListener("submit", function (e) {
+      if (e.target.id === "generateForm") {
+        e.preventDefault();
+        generate(e.target);
+      }
+    });
+  }
+
+  async function boot() {
+    bind();
+    var saved = readStoredToken();
+    if (!saved) {
+      showGate();
+      return;
+    }
+    var generation = ++authGeneration;
+    state.token = saved;
+    try {
+      var info = await api("/api/v1/admin/session");
+      if (generation !== authGeneration) return; // user already unlocked/logged out
+      state.auditEnabled = !!info.audit_enabled;
+      hideGate();
+      showView("overview");
+      await loadAll();
+    } catch (e) {
+      if (generation !== authGeneration) return;
+      state.token = "";
+      clearStoredToken();
+      showGate(e.code === "network_error" ? "network_error" : "admin_unauthorized");
+    }
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>

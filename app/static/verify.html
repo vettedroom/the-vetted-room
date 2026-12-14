@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vetted Room · Independent Verification</title>
+
+<script src="/static/vendor/vr-i18n.js"></script>
+<script src="/static/vendor/tailwind.3.4.17.js"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          champagne: {
+            300: "#f3dfb4",
+            400: "#d9b87f",
+            500: "#c19b5e",
+            600: "#9c7742"
+          }
+        },
+        fontFamily: {
+          sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"],
+          display: ["Playfair Display", "Georgia", "serif"]
+        }
+      }
+    }
+  };
+</script>
+
+<style>
+  html { scroll-behavior: smooth; }
+  body { background: #09090b; }
+
+  .aurora {
+    background:
+      radial-gradient(58% 46% at 50% -6%, rgba(193,155,94,.16), transparent 72%),
+      radial-gradient(38% 32% at 86% 26%, rgba(255,255,255,.05), transparent 70%),
+      radial-gradient(42% 34% at 8% 62%, rgba(217,184,127,.05), transparent 70%);
+  }
+  .grain {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+  }
+  .glass {
+    background: rgba(255,255,255,.045);
+    border: 1px solid rgba(255,255,255,.10);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+
+  /* Black-gold brushed button: diagonal highlight + fine brushed texture */
+  .metal-btn {
+    position: relative;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .6rem;
+    border-radius: 9999px;
+    padding: .9rem 1.7rem;
+    font-weight: 600;
+    letter-spacing: .04em;
+    color: #f3dfb4;
+    border: 1px solid rgba(217,184,127,.55);
+    background-image:
+      repeating-linear-gradient(115deg, rgba(255,255,255,.028) 0 1px, transparent 1px 3px),
+      linear-gradient(110deg, #0d0d0f 0%, #1b1813 30%, #3a2f1d 47%, #4a3b23 53%, #1b1813 70%, #0d0d0f 100%);
+    background-size: auto, 220% 100%;
+    box-shadow: inset 0 1px 0 rgba(243,223,180,.18), 0 8px 26px rgba(0,0,0,.4);
+    transition: all .35s ease;
+  }
+  .metal-btn:hover:not(:disabled) {
+    background-position: 0 0, 100% 0;
+    border-color: rgba(243,223,180,.85);
+    color: #fff6e2;
+    box-shadow: inset 0 1px 0 rgba(243,223,180,.28), 0 0 32px rgba(193,155,94,.38);
+    transform: translateY(-1px);
+  }
+  .metal-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+  .ghost-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .55rem;
+    border-radius: 9999px;
+    padding: .9rem 1.5rem;
+    font-weight: 500;
+    color: #d4d4d8;
+    border: 1px solid rgba(255,255,255,.16);
+    background: rgba(255,255,255,.035);
+    transition: all .35s ease;
+  }
+  .ghost-btn:hover:not(:disabled) {
+    color: #f3dfb4;
+    border-color: rgba(217,184,127,.45);
+    background: rgba(217,184,127,.07);
+    box-shadow: 0 0 22px rgba(193,155,94,.14);
+  }
+  .ghost-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+  .solid-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    border-radius: .9rem;
+    padding: .7rem 1.15rem;
+    font-size: .9rem;
+    font-weight: 500;
+    color: #17150f;
+    background: linear-gradient(112deg, #c8a45f, #f0dcb0 45%, #c8a45f);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.45);
+    transition: all .3s ease;
+  }
+  .solid-btn:hover:not(:disabled) { box-shadow: 0 0 24px rgba(217,184,127,.4); }
+  .solid-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+  .field-input {
+    width: 100%;
+    border-radius: .9rem;
+    border: 1px solid rgba(255,255,255,.12);
+    background: rgba(9,9,11,.55);
+    padding: .8rem 1rem;
+    color: #e4e4e7;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .82rem;
+    line-height: 1.6;
+    resize: vertical;
+    transition: all .3s ease;
+  }
+  .field-input::placeholder { color: #71717a; font-family: inherit; }
+  .field-input:focus {
+    outline: none;
+    border-color: rgba(217,184,127,.55);
+    box-shadow: 0 0 0 3px rgba(193,155,94,.10), 0 0 20px rgba(193,155,94,.08);
+  }
+
+  /* Step hint bar */
+  .demo-tip { display: none; margin-top: 1rem; }
+  .demo-tip.show { display: flex; }
+  .tip-dot {
+    width: 6px; height: 6px; flex: none; margin-top: .45rem;
+    border-radius: 9999px; background: #d9b87f;
+    box-shadow: 0 0 10px rgba(217,184,127,.8);
+  }
+
+  /* Status card: frosted glass + SVG icon, no large color blocks */
+  #result { display: none; margin-top: 1.5rem; border-radius: 1rem; padding: 1.1rem 1.25rem; font-size: .9rem; }
+  #result.ok, #result.bad { display: block; }
+  #result.ok { border: 1px solid rgba(217,184,127,.34); background: rgba(193,155,94,.08); color: #e8dcc2; }
+  #result.bad { border: 1px solid rgba(251,113,133,.28); background: rgba(251,113,133,.06); color: #f4c9cf; }
+  #result .title { display: flex; align-items: center; gap: .65rem; font-weight: 600; font-size: .98rem; }
+  #result .ico { display: inline-flex; width: 20px; height: 20px; flex: none; }
+  #result.ok .ico { color: #d9b87f; }
+  #result.bad .ico { color: #fb7185; }
+  #result .detail { margin-top: .55rem; padding-left: 1.7rem; font-size: .8rem; line-height: 1.7; opacity: .85; word-break: normal; overflow-wrap: anywhere; }
+
+  .spinner {
+    display: none;
+    width: 1rem; height: 1rem; flex: none;
+    border-radius: 9999px;
+    border: 2px solid rgba(243,223,180,.25);
+    border-top-color: #f3dfb4;
+    animation: spin .8s linear infinite;
+  }
+  .spinner-dark { border-color: rgba(23,21,15,.25); border-top-color: #17150f; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  ::selection { background: rgba(193,155,94,.35); color: #fff; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: #09090b; }
+  ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #9c7742; }
+</style>
+  <script src="/static/vendor/vr-cookie-consent.js" defer></script>
+</head>
+
+<body class="relative min-h-screen overflow-x-hidden font-sans text-zinc-300 antialiased">
+  <div class="pointer-events-none fixed inset-0 aurora"></div>
+  <div class="pointer-events-none fixed inset-0 grain opacity-60"></div>
+
+  <header class="relative z-10 border-b border-white/[0.07]">
+    <nav class="mx-auto flex max-w-3xl items-center justify-between px-6 py-5">
+      <a href="/" class="group flex items-center gap-3">
+        <span class="flex h-9 w-9 items-center justify-center rounded-xl border border-champagne-500/40 bg-champagne-500/10 font-serif text-lg font-semibold text-champagne-300 transition-all duration-300 group-hover:shadow-[0_0_18px_rgba(193,155,94,.35)]">V</span>
+        <span class="text-sm font-semibold uppercase tracking-[0.24em] text-zinc-200">Vetted Room</span>
+      </a>
+      <div class="flex items-center gap-5">
+        <a href="/dashboard" class="text-sm text-champagne-300 transition-colors duration-300 hover:text-champagne-200">Members' Lounge</a>
+        <a href="/" class="text-sm text-zinc-400 transition-colors duration-300 hover:text-champagne-300">← Back to Home</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="relative z-10 mx-auto max-w-3xl px-6 pb-24 pt-14">
+    <div class="mb-10 text-center">
+      <p class="text-xs uppercase tracking-[0.28em] text-champagne-400">Credential Verification</p>
+      <h1 class="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Independent Verification</h1>
+      <p class="mx-auto mt-5 max-w-xl text-sm leading-[1.9] tracking-wide text-zinc-400">
+        Verified independently from the SD-JWT and holder signature alone — no sign-in required.<br>
+        Results reveal only your membership tier and valuation basis, never any amounts or account details.
+      </p>
+    </div>
+
+    <!-- Door Pass: opened by scanning the QR in the members' lounge (?c=<credential id>) -->
+    <section id="doorPassPanel" class="glass mb-6 hidden rounded-2xl p-7 sm:p-8">
+      <div class="flex items-start gap-4">
+        <div id="dpIcon" class="mt-0.5 flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-champagne-500/35 bg-champagne-500/10 text-champagne-300">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-5 w-5"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7V5a1 1 0 0 1 1-1h2M4 17v2a1 1 0 0 0 1 1h2M20 7V5a1 1 0 0 0-1-1h-2M20 17v2a1 1 0 0 1-1 1h-2M3 12h18"/></svg>
+        </div>
+        <div class="min-w-0 flex-1">
+          <p class="text-[11px] uppercase tracking-[0.22em] text-champagne-500">Scanned Pass</p>
+          <h2 class="mt-1 font-display text-xl font-semibold text-white">Door Pass · <span id="dpTier">Tier —</span></h2>
+          <p id="dpStatus" class="mt-2 text-sm leading-relaxed text-zinc-400">Reading the pass…</p>
+          <p id="dpIssuer" class="mono mt-2 break-all text-[10px] leading-relaxed text-zinc-600"></p>
+          <p id="dpMeta" class="mt-1 text-[11px] leading-relaxed text-zinc-600"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- One-click demo: temporary mock entry point -->
+    <section id="demoSection" class="glass relative overflow-hidden rounded-2xl p-7 sm:p-8">
+      <div class="pointer-events-none absolute -right-16 -top-16 h-44 w-44 rounded-full bg-champagne-500/[0.07] blur-2xl"></div>
+      <div class="relative flex items-start gap-4">
+        <div class="mt-0.5 flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-champagne-500/35 bg-champagne-500/10 text-champagne-300">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-5 w-5"><path stroke-linecap="round" stroke-linejoin="round" d="M13 2 4.1 13.2a1 1 0 0 0 .8 1.6H11l-1 7.2 8.9-11.2a1 1 0 0 0-.8-1.6H12l1-7.2z"/></svg>
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h2 class="text-lg font-semibold text-zinc-100">Experience the full verification flow</h2>
+            <span class="rounded-full border border-champagne-500/25 bg-champagne-500/[0.06] px-2 py-0.5 text-[10px] uppercase tracking-[0.16em] text-champagne-400">Demo</span>
+          </div>
+          <p class="mt-2 text-sm leading-relaxed text-zinc-400">
+            Using your local private key, it issues a temporary Tier A8 credential → gets a one-time challenge → signs → verifies. The first click returns
+            <code class="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-xs text-champagne-300">valid: true</code>;
+            <b class="font-medium text-zinc-300">do not refresh the page</b> and click again — the same challenge is reused, returning
+            <code class="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-xs text-rose-300">valid: false</code> (replay protection).
+          </p>
+        </div>
+      </div>
+
+      <div class="relative mt-6 flex flex-wrap gap-3">
+        <button id="btnDemo" type="button" class="metal-btn min-w-[14rem]">
+          <span id="demoSpinner" class="spinner"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="m13 2-9 12h7l-1 8 9-12h-7l1-8z"/></svg>
+          <span>Experience the full verification flow</span>
+        </button>
+        <button id="btnDemoReset" type="button" class="ghost-btn">Start Over</button>
+      </div>
+
+      <div id="demoTip" class="demo-tip">
+        <span class="tip-dot"></span>
+        <span id="demoTipText"></span>
+      </div>
+    </section>
+
+    <!-- Manual verification -->
+    <section class="glass mt-6 rounded-2xl p-7 sm:p-9">
+      <div class="mb-7 flex items-center gap-3">
+        <span class="h-px flex-1 bg-white/10"></span>
+        <span class="text-[11px] uppercase tracking-[0.24em] text-zinc-500">Manual Verification</span>
+        <span class="h-px flex-1 bg-white/10"></span>
+      </div>
+
+      <div class="mb-6">
+        <label class="mb-2 block text-xs font-medium tracking-wide text-zinc-400">
+          1. One-time challenge <span class="font-normal text-zinc-500">(valid for 60 seconds; signed by the holder)</span>
+        </label>
+        <div class="flex flex-wrap gap-2">
+          <input id="challenge" type="text" readonly placeholder="Click the button on the right to get a challenge"
+                 class="field-input min-w-0 flex-1">
+          <button id="btnChallenge" type="button" class="solid-btn">
+            <span id="challengeSpinner" class="spinner spinner-dark"></span>
+            <span>Get Challenge</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="mb-6">
+        <label for="sdjwt" class="mb-2 block text-xs font-medium tracking-wide text-zinc-400">2. SD-JWT Credential</label>
+        <textarea id="sdjwt" rows="6" placeholder="Paste the compact SD-JWT ending in ~" class="field-input"></textarea>
+      </div>
+
+      <div class="mb-7">
+        <label for="kbjwt" class="mb-2 block text-xs font-medium tracking-wide text-zinc-400">3. Holder Signature (KB-JWT)</label>
+        <textarea id="kbjwt" rows="3" placeholder="Paste the KB-JWT signed by the holder with their private key over the challenge" class="field-input"></textarea>
+      </div>
+
+      <div class="flex justify-center">
+        <button id="btnVerify" type="button" class="solid-btn min-w-[10rem]">
+          <span id="verifySpinner" class="spinner spinner-dark"></span>
+          <span>Verify Credential</span>
+        </button>
+      </div>
+
+      <div id="result">
+        <div class="title"><span class="ico"></span><span class="label-text"></span></div>
+        <div class="detail"></div>
+      </div>
+    </section>
+
+    <p class="mt-7 text-center text-xs leading-relaxed text-zinc-500">
+      Each challenge is single-use: presenting the same challenge a second time will always fail (replay protection). A static screenshot cannot pass, as it lacks the holder's private-key signature.
+    </p>
+    <p class="mt-3 text-center text-xs text-zinc-500">
+      No identity yet? Visit <a href="/register" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Identity Enrollment</a>
+      <span class="mx-2 text-zinc-700">·</span>
+      Already a member? Enter the <a href="/dashboard" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Members' Lounge</a>
+    </p>
+  </main>
+
+  <footer class="relative z-10 border-t border-white/[0.07]">
+    <div class="mx-auto max-w-3xl px-6 py-7 text-center text-xs tracking-[0.14em] text-zinc-600">
+      VETTED ROOM · Trust needs no endorsement; verification is the answer.
+    </div>
+    <nav aria-label="Legal" class="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-x-6 gap-y-2 px-6 pb-7 text-xs text-zinc-500">
+      <a href="/about" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">About Us</a>
+      <a href="/privacy" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Privacy Policy</a>
+      <a href="/terms" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Terms of Service</a>
+      <a href="/refund" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Refund Policy</a>
+      <a href="mailto:support@thevettedroom.com" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">support@thevettedroom.com</a>
+    </nav>
+  </footer>
+
+<script>
+(function () {
+  "use strict";
+
+  var $challenge = document.getElementById("challenge");
+  var $sdjwt = document.getElementById("sdjwt");
+  var $kbjwt = document.getElementById("kbjwt");
+  var $result = document.getElementById("result");
+  var $resultIcon = $result.querySelector(".ico");
+  var $resultTitle = $result.querySelector(".label-text");
+  var $resultDetail = $result.querySelector(".detail");
+  var $btnVerify = document.getElementById("btnVerify");
+  var $verifySpinner = document.getElementById("verifySpinner");
+  var $btnChallenge = document.getElementById("btnChallenge");
+  var $challengeSpinner = document.getElementById("challengeSpinner");
+  var $btnDemo = document.getElementById("btnDemo");
+  var $demoSpinner = document.getElementById("demoSpinner");
+  var $btnDemoReset = document.getElementById("btnDemoReset");
+  var $demoTip = document.getElementById("demoTip");
+  var $demoTipText = document.getElementById("demoTipText");
+
+  var ICON_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="h-full w-full"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>';
+  var ICON_BAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="h-full w-full"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M10.3 3.9 2.4 17.4A2 2 0 0 0 4.1 20.4h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>';
+
+  function show(ok, title, detail) {
+    $result.className = ok ? "ok" : "bad";
+    $resultIcon.innerHTML = ok ? ICON_OK : ICON_BAD;
+    $resultTitle.textContent = title;
+    $resultDetail.textContent = detail || "";
+  }
+
+  function tip(text) {
+    if (!text) {
+      $demoTip.className = "demo-tip";
+      $demoTipText.textContent = "";
+      return;
+    }
+    $demoTip.className = "demo-tip show";
+    $demoTipText.textContent = text;
+  }
+
+  function spin(node, on) { if (node) node.style.display = on ? "inline-block" : "none"; }
+
+  /* ---------- base64url helper (matches openvc: no padding) ---------- */
+  function bytesToB64url(buffer) {
+    var bytes = new Uint8Array(buffer);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function utf8(value) {
+    return new TextEncoder().encode(value);
+  }
+
+  /* ---------- Read the local holder private key from IndexedDB ---------- */
+  function loadAnyHolderKey() {
+    return new Promise(function (resolve, reject) {
+      var req = indexedDB.open("vettedroom", 1);
+      req.onerror = function () { reject(req.error || new Error("Could not open IndexedDB")); };
+      req.onsuccess = function () {
+        var db = req.result;
+        var tx;
+        try {
+          tx = db.transaction("holder-keys", "readonly");
+        } catch (_) {
+          db.close();
+          resolve(null);           // No such store = not yet enrolled
+          return;
+        }
+        var cur = tx.objectStore("holder-keys").openCursor();
+        cur.onsuccess = function () {
+          var record = cur.result ? cur.result.value : null;
+          db.close();
+          resolve(record);
+        };
+        cur.onerror = function () {
+          db.close();
+          reject(cur.error || new Error("Failed to read private key"));
+        };
+      };
+    });
+  }
+
+  /* ---------- Build the KB-JWT in the browser (aligned with openvc SdJwtVcProofSuite) ----------
+     header = {"typ":"kb+jwt","alg":"ES256"}
+     payload = {iat, aud, nonce, sd_hash}
+     sd_hash = base64url(SHA-256(ASCII(sd_jwt)))
+     signature = ECDSA SHA-256; WebCrypto emits raw R||S (P1363), no DER conversion needed
+  ------------------------------------------------------------------------ */
+  async function buildKbJwt(privateJwk, sdJwt, challenge, audience) {
+    var key = await crypto.subtle.importKey(
+      "jwk", privateJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]
+    );
+    var sdHash = await crypto.subtle.digest("SHA-256", utf8(sdJwt));
+    var header = { typ: "kb+jwt", alg: "ES256" };
+    var payload = {
+      iat: Math.floor(Date.now() / 1000),
+      aud: audience,
+      nonce: challenge,
+      sd_hash: bytesToB64url(sdHash)
+    };
+    var signingInput =
+      bytesToB64url(utf8(JSON.stringify(header))) + "." +
+      bytesToB64url(utf8(JSON.stringify(payload)));
+    var signature = await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" }, key, utf8(signingInput)
+    );
+    return signingInput + "." + bytesToB64url(signature);
+  }
+
+  /* ---------- Verification reason codes -> member-facing English ---------- */
+  var REASON_TEXT = {
+    invalid_payload: "The presentation could not be read. Please try again.",
+    invalid_challenge: "This one-time challenge has already been used. Replay protection is working as intended.",
+    malformed_presentation: "The presentation format is invalid.",
+    credential_revoked: "This credential has been revoked and is no longer valid.",
+    credential_expired: "This credential has expired.",
+    nonce_mismatch: "The holder signature does not match this challenge.",
+    audience_mismatch: "This credential was not issued for this audience.",
+    invalid_signature: "The holder signature could not be verified.",
+    invalid_presentation: "This credential could not be verified.",
+    scope_mismatch: "The valuation scope declared in this credential is invalid.",
+    tier_invalid: "The membership tier in this credential is invalid.",
+    verification_error: "Verification could not be completed. Please try again."
+  };
+
+  function verifyReason(code) {
+    if (code && Object.prototype.hasOwnProperty.call(REASON_TEXT, code)) return REASON_TEXT[code];
+    return window.vrSafeMessage(code);
+  }
+
+  /* ---------- Shared verification submit: used by both the manual and one-click buttons ---------- */
+  async function submitVerify(sd_jwt, challenge, challenge_signature, keepChallenge) {
+    if (!sd_jwt || !challenge || !challenge_signature) {
+      show(false, "Verification failed", "Please provide the challenge, SD-JWT, and holder signature.");
+      return;
+    }
+    $btnVerify.disabled = true;
+    spin($verifySpinner, true);
+    try {
+      var resp = await fetch("/api/v1/credential/present/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sd_jwt: sd_jwt,
+          challenge: challenge,
+          challenge_signature: challenge_signature
+        })
+      });
+      var data = await resp.json();
+      if (data.valid === true) {
+        show(true, "Verified · Tier " + data.tier + " (net asset basis)",
+             "Valid until " + (data.expires_at || "unknown"));
+      } else {
+        show(false, "Verification failed", verifyReason(data.reason));
+      }
+    } catch (err) {
+      show(false, "Verification failed", window.vrSafeMessage(err));
+    } finally {
+      $btnVerify.disabled = false;
+      spin($verifySpinner, false);
+      if (!keepChallenge) $challenge.value = "";  // Challenge consumed; clear to prevent reuse
+    }
+  }
+
+  $btnChallenge.addEventListener("click", async function () {
+    $btnChallenge.disabled = true;
+    spin($challengeSpinner, true);
+    try {
+      var resp = await fetch("/api/v1/credential/present/challenge", { method: "POST" });
+      var data = await resp.json();
+      if (!resp.ok || !data.challenge) throw new Error("Could not get challenge");
+      $challenge.value = data.challenge;
+      show(true, "Challenge obtained", "Please have the holder sign it within " + data.expires_in + " seconds.");
+    } catch (err) {
+      show(false, "Could not get challenge", window.vrSafeMessage(err));
+    } finally {
+      $btnChallenge.disabled = false;
+      spin($challengeSpinner, false);
+    }
+  });
+
+  $btnVerify.addEventListener("click", function () {
+    submitVerify($sdjwt.value.trim(), $challenge.value.trim(), $kbjwt.value.trim(), false);
+  });
+
+  /* ---------- One-click demo: keep state in-page for the second-click replay-protection demo ---------- */
+  var demoState = { sd_jwt: null, challenge: null, kb_jwt: null };
+
+  function resetDemo() {
+    demoState = { sd_jwt: null, challenge: null, kb_jwt: null };
+    $challenge.value = "";
+    $sdjwt.value = "";
+    $kbjwt.value = "";
+    $result.className = "";
+    $resultIcon.innerHTML = "";
+    $resultTitle.textContent = "";
+    $resultDetail.textContent = "";
+    tip("Reset complete. Click 'Experience the full verification flow' to begin the first demo.");
+  }
+
+  $btnDemoReset.addEventListener("click", resetDemo);
+
+  $btnDemo.addEventListener("click", async function () {
+    $btnDemo.disabled = true;
+    spin($demoSpinner, true);
+    try {
+      if (demoState.sd_jwt) {
+        // Second click: deliberately reuse the first challenge and KB-JWT to demonstrate single-use consumption (replay protection)
+        $challenge.value = demoState.challenge;
+        $sdjwt.value = demoState.sd_jwt;
+        $kbjwt.value = demoState.kb_jwt;
+        tip("Second click: reusing the same challenge and holder signature. The server consumed the challenge on first use, so the expected result is valid: false — replay protection in action.");
+        await submitVerify(demoState.sd_jwt, demoState.challenge, demoState.kb_jwt, true);
+        return;
+      }
+
+      tip("Step 1/4: Reading the local ES256 private key…");
+      var record = await loadAnyHolderKey();
+      if (!record || !record.privateJwk) {
+        show(false, "Enrollment required", "No member key was found on this device. Please complete Identity Enrollment first.");
+        tip("");
+        return;
+      }
+
+      var token = sessionStorage.getItem("vr_session_token");
+      if (!token) {
+        show(false, "Enrollment required", "Your secure session is not active on this device. Please complete Identity Enrollment first.");
+        tip("");
+        return;
+      }
+
+      tip("Step 2/4: Requesting a temporary Tier A8 credential from the server…");
+      // force=1 is an explicit demo-only bypass:
+      // even when the server has ENABLE_MOCK_DEMO=false (dashboard uses the real flow),
+      // it can still issue a temporary Tier A8 mock credential for the verification demo.
+      var issueResp = await fetch("/api/v1/demo/issue-a8?force=1", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + token }
+      });
+      var issued = null;
+      try { issued = await issueResp.json(); } catch (_) { issued = null; }
+      if (issueResp.status === 404) {
+        show(false, "Demo credential unavailable", "The demo credential service is not available right now. Please try again later.");
+        tip("");
+        return;
+      }
+      if (!issueResp.ok || !issued || !issued.sd_jwt) {
+        // Diagnostics stay in the console; members only ever see a graceful English message.
+        if (issued && (issued.error_type || issued.detail)) {
+          console.error("[Vetted Room] demo credential error", issued.error_type, issued.detail);
+        }
+        var reason = (issued && issued.error) || ("HTTP " + issueResp.status);
+        show(false, "Could not obtain demo credential", window.vrSafeMessage(reason));
+        tip("");
+        return;
+      }
+
+      tip("Step 3/4: Getting a one-time challenge and signing it locally…");
+      var chResp = await fetch("/api/v1/credential/present/challenge", { method: "POST" });
+      var chData = await chResp.json();
+      if (!chResp.ok || !chData.challenge) {
+        throw new Error((chData && chData.reason) || "Could not get challenge");
+      }      var kbJwt = await buildKbJwt(
+        record.privateJwk, issued.sd_jwt, chData.challenge, issued.audience
+      );
+
+      demoState.sd_jwt = issued.sd_jwt;
+      demoState.challenge = chData.challenge;
+      demoState.kb_jwt = kbJwt;
+      $challenge.value = chData.challenge;
+      $sdjwt.value = issued.sd_jwt;
+      $kbjwt.value = kbJwt;
+
+      tip("Step 4/4: Submitting for verification… (once complete, do not refresh — click again to see replay protection in action)");
+      await submitVerify(issued.sd_jwt, chData.challenge, kbJwt, true);
+    } catch (err) {
+      show(false, "Demo failed", window.vrSafeMessage(err));
+      tip("");
+    } finally {
+      $btnDemo.disabled = false;
+      spin($demoSpinner, false);
+    }
+  });
+
+  tip("Tip: the first click should show valid: true; do not refresh — click again to reuse the same challenge and see valid: false.");
+
+  /* ------------------------------------------------------------------ *
+   * Door Pass: reading ?c=<credential id> from a scanned QR code
+   * Only public status is fetched: tier, status, issuer, expiry.
+   * No amount, account, email, or credential body ever reaches this page.
+   * ------------------------------------------------------------------ */
+  function dpText(node, value) { if (node) node.textContent = value; }
+
+  function renderDoorPass(data) {
+    var panel = document.getElementById("doorPassPanel");
+    if (!panel) return;
+    var valid = data && data.valid === true;
+    var tier = (data && data.tier) || "—";
+
+    dpText(document.getElementById("dpTier"), "Tier " + tier);
+    var statusNode = document.getElementById("dpStatus");
+    if (statusNode) {
+      statusNode.className = "mt-2 text-sm leading-relaxed " + (valid ? "text-champagne-300" : "text-rose-300");
+      statusNode.textContent = valid
+        ? "Active membership · verified against the issuer's status list."
+        : "This pass is not valid (" + ((data && data.status) || "revoked") + ").";
+    }
+    dpText(document.getElementById("dpIssuer"), (data && data.issuer) ? "Issuer " + data.issuer : "");
+    var meta = [];
+    if (data && data.expires_at) meta.push("Valid until " + String(data.expires_at).slice(0, 10));
+    if (data && data.status_list && data.status_list.index !== undefined) {
+      meta.push("Status list index " + data.status_list.index);
+    }
+    dpText(document.getElementById("dpMeta"), meta.join(" · "));
+
+    var iconNode = document.getElementById("dpIcon");
+    if (iconNode && !valid) iconNode.className = "mt-0.5 flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-rose-400/35 bg-rose-400/10 text-rose-300";
+    panel.classList.remove("hidden");
+  }
+
+  async function loadDoorPass() {
+    var id = null;
+    try { id = new URLSearchParams(location.search).get("c"); } catch (_) { return; }
+    if (!id) return;
+
+    var panel = document.getElementById("doorPassPanel");
+    if (panel) panel.classList.remove("hidden");
+
+    try {
+      var resp = await fetch("/api/v1/credential/public/" + encodeURIComponent(id), {
+        headers: { "Accept": "application/json" }
+      });
+      if (!resp.ok) throw new Error("credential_not_found");
+      renderDoorPass(await resp.json());
+    } catch (err) {
+      dpText(document.getElementById("dpTier"), "Tier —");
+      var statusNode = document.getElementById("dpStatus");
+      if (statusNode) {
+        statusNode.className = "mt-2 text-sm leading-relaxed text-rose-300";
+        statusNode.textContent = "This pass could not be read. It may be incomplete or no longer valid.";
+      }
+      console.error("[Vetted Room] door pass lookup failed", err);
+    }
+  }
+
+  /* Hide the demo entry point entirely once the demo channel is closed server-side. */
+  async function gateDemoSection() {
+    try {
+      var resp = await fetch("/api/v1/demo/status", { headers: { "Accept": "application/json" } });
+      if (!resp.ok) return;
+      var data = await resp.json();
+      if (data && data.available === false) {
+        var section = document.getElementById("demoSection");
+        if (section) section.classList.add("hidden");
+        tip("");
+      }
+    } catch (_) { /* offline or blocked: leave the section as-is */ }
+  }
+
+  loadDoorPass();
+  gateDemoSection();
+})();
+</script>
+</body>
+</html>

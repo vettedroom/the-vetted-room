@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vetted Room · Verification-Based Private Network</title>
+
+<script src="/static/vendor/vr-i18n.js"></script>
+<script src="/static/vendor/tailwind.3.4.17.js"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          champagne: {
+            300: "#f3dfb4",
+            400: "#d9b87f",
+            500: "#c19b5e",
+            600: "#9c7742"
+          }
+        },
+        fontFamily: {
+          sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"],
+          display: ["Playfair Display", "Georgia", "serif"]
+        }
+      }
+    }
+  };
+</script>
+
+<style>
+  html { scroll-behavior: smooth; }
+  body { background: #09090b; }
+
+  /* Ambient glow: a whisper of champagne gold and cool white, so the black never feels flat. */
+  .aurora {
+    background:
+      radial-gradient(58% 46% at 50% -6%, rgba(193,155,94,.16), transparent 72%),
+      radial-gradient(38% 32% at 86% 26%, rgba(255,255,255,.05), transparent 70%),
+      radial-gradient(42% 34% at 8% 62%, rgba(217,184,127,.05), transparent 70%);
+  }
+  .grain {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+  }
+
+  /* Frosted-glass cards, keeping the essential look even if the CDN fails. */
+  .glass {
+    background: rgba(255,255,255,.045);
+    border: 1px solid rgba(255,255,255,.10);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+  .glass-hover { transition: all .35s cubic-bezier(.2,.7,.3,1); }
+  .glass-hover:hover {
+    background: rgba(255,255,255,.065);
+    border-color: rgba(217,184,127,.32);
+    transform: translateY(-3px);
+  }
+
+  /* Black-gold gradient button: a brushed-metal diagonal sheen. */
+  .metal-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .55rem;
+    border-radius: 9999px;
+    padding: .85rem 1.6rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+    color: #17150f;
+    background: linear-gradient(112deg, #a67c3d 0%, #e8d2a4 26%, #c8a45f 46%, #f0dcb0 60%, #a67c3d 100%);
+    background-size: 220% 100%;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 6px 22px rgba(193,155,94,.18);
+    transition: all .35s ease;
+  }
+  .metal-btn:hover {
+    background-position: 100% 0;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.65), 0 0 30px rgba(217,184,127,.42);
+    transform: translateY(-1px);
+  }
+  .metal-btn:active { transform: translateY(0); }
+
+  .ghost-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .55rem;
+    border-radius: 9999px;
+    padding: .85rem 1.6rem;
+    font-weight: 500;
+    color: #d4d4d8;
+    border: 1px solid rgba(255,255,255,.16);
+    background: rgba(255,255,255,.035);
+    transition: all .35s ease;
+  }
+  .ghost-btn:hover {
+    color: #f3dfb4;
+    border-color: rgba(217,184,127,.45);
+    background: rgba(217,184,127,.07);
+    box-shadow: 0 0 22px rgba(193,155,94,.14);
+  }
+
+  .hairline {
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(217,184,127,.42), transparent);
+  }
+
+  .field-input {
+    width: 100%;
+    border-radius: .9rem;
+    border: 1px solid rgba(255,255,255,.12);
+    background: rgba(9,9,11,.55);
+    padding: .85rem 1rem;
+    color: #e4e4e7;
+    font-size: .95rem;
+    letter-spacing: .06em;
+    transition: all .3s ease;
+  }
+  .field-input::placeholder { color: #71717a; letter-spacing: normal; }
+  .field-input:focus {
+    outline: none;
+    border-color: rgba(217,184,127,.6);
+    box-shadow: 0 0 0 3px rgba(193,155,94,.12), 0 0 22px rgba(193,155,94,.10);
+  }
+
+  .spinner {
+    width: 1rem; height: 1rem; flex: none;
+    border-radius: 9999px;
+    border: 2px solid rgba(23,21,15,.25);
+    border-top-color: #17150f;
+    animation: spin .8s linear infinite;
+  }
+  .spinner-light {
+    border-color: rgba(243,223,180,.25);
+    border-top-color: #f3dfb4;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  ::selection { background: rgba(193,155,94,.35); color: #fff; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: #09090b; }
+  ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #9c7742; }
+</style>
+  <script src="/static/vendor/vr-cookie-consent.js" defer></script>
+</head>
+
+<body class="relative min-h-screen overflow-x-hidden font-sans text-zinc-300 antialiased">
+  <!-- Background layers -->
+  <div class="pointer-events-none fixed inset-0 aurora"></div>
+  <div class="pointer-events-none fixed inset-0 grain opacity-60"></div>
+
+  <!-- Top bar -->
+  <header class="relative z-10 border-b border-white/[0.07]">
+    <nav class="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
+      <a href="/" class="group flex items-center gap-3">
+        <span class="flex h-9 w-9 items-center justify-center rounded-xl border border-champagne-500/40 bg-champagne-500/10 font-serif text-lg font-semibold text-champagne-300 transition-all duration-300 group-hover:shadow-[0_0_18px_rgba(193,155,94,.35)]">V</span>
+        <span class="text-sm font-semibold uppercase tracking-[0.24em] text-zinc-200">Vetted Room</span>
+      </a>
+      <div class="flex items-center gap-6 text-sm text-zinc-400">
+        <a href="#enter" class="transition-colors duration-300 hover:text-champagne-300">Join</a>
+        <a href="/verify" class="transition-colors duration-300 hover:text-champagne-300">Independent Verification</a>
+        <a href="/register" class="hidden rounded-full border border-white/15 px-4 py-1.5 text-zinc-300 transition-all duration-300 hover:border-champagne-500/50 hover:text-champagne-300 sm:inline-block">Identity Enrollment</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="relative z-10">
+    <!-- Hero -->
+    <section class="mx-auto max-w-6xl px-6 pb-16 pt-24 text-center sm:pt-32">
+      <div class="inline-flex items-center gap-2 rounded-full border border-champagne-500/30 bg-champagne-500/[0.07] px-4 py-1.5 text-xs tracking-[0.18em] text-champagne-300">
+        <span class="h-1.5 w-1.5 rounded-full bg-champagne-400 shadow-[0_0_10px_#d9b87f]"></span>
+        By invitation · Net-worth tier credential
+      </div>
+
+      <h1 class="mx-auto mt-9 max-w-4xl text-4xl font-semibold leading-[1.18] tracking-tight text-white sm:text-6xl">
+        Who you are needs no explanation.<br>
+        <span class="bg-gradient-to-r from-champagne-300 via-champagne-500 to-champagne-300 bg-clip-text text-transparent">Trust, verified.</span>
+      </h1>
+
+      <p class="mx-auto mt-7 max-w-2xl text-base leading-relaxed text-zinc-400 sm:text-lg">
+        Vetted Room is a Verification-Based Private Network. Prove that your net worth meets a certain tier — without revealing any amount, account, or source of funds. Credentials are protected by cryptographic signatures: anyone can independently verify them, yet no one can glimpse your actual assets.
+      </p>
+
+      <div class="mt-11 flex flex-wrap items-center justify-center gap-4">
+        <a href="#enter" class="metal-btn">
+          Enter with an Invitation Code
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6 6 6-6 6"/></svg>
+        </a>
+        <a href="/verify" class="ghost-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          Verify a Credential
+        </a>
+      </div>
+
+      <div class="mx-auto mt-10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-zinc-400">
+        <span class="font-semibold text-champagne-300">$299/year</span>
+        <span class="text-zinc-600">·</span>
+        <span>Annual membership · Cancel anytime · 14-day money-back guarantee</span>
+        <a href="/billing" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">See billing details</a>
+      </div>
+      <p class="mt-2 text-center text-[11px] text-zinc-600">
+        Payments processed by Paddle. Tier credentials are issued only after independent verification.
+        <a href="/refund" class="underline underline-offset-2 hover:text-champagne-300">Refund Policy</a>
+      </p>
+
+      <div class="mx-auto mt-12 max-w-3xl">
+        <div class="hairline"></div>
+      </div>
+    </section>
+
+    <!-- Three value pillars -->
+    <section class="mx-auto grid max-w-6xl gap-5 px-6 pb-20 md:grid-cols-3">
+      <article class="glass glass-hover rounded-2xl p-7">
+        <div class="mb-5 flex h-11 w-11 items-center justify-center rounded-xl border border-champagne-500/30 bg-champagne-500/10 text-champagne-300">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-5 w-5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3 4.5 6v5.5c0 4.6 3.1 8.3 7.5 9.5 4.4-1.2 7.5-4.9 7.5-9.5V6L12 3z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9.5 12.2l1.8 1.8 3.4-3.6"/></svg>
+        </div>
+        <h3 class="mb-2 text-base font-semibold text-zinc-100">Zero Asset Disclosure</h3>
+        <p class="text-sm leading-relaxed text-zinc-400">We store only the threshold result and a proof reference. Your raw asset data never enters our systems.</p>
+      </article>
+
+      <article class="glass glass-hover rounded-2xl p-7">
+        <div class="mb-5 flex h-11 w-11 items-center justify-center rounded-xl border border-champagne-500/30 bg-champagne-500/10 text-champagne-300">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-5 w-5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 2 4 6v6c0 5 3.4 9.1 8 10 4.6-.9 8-5 8-10V6l-8-4z"/><path stroke-linecap="round" stroke-linejoin="round" d="M8.5 12.5 11 15l4.8-5.2"/></svg>
+        </div>
+        <h3 class="mb-2 text-base font-semibold text-zinc-100">Independently Verifiable</h3>
+        <p class="text-sm leading-relaxed text-zinc-400">Built on SD-JWT VCs and holder signatures, a third party can confirm authenticity without logging in or trusting the platform.</p>
+      </article>
+
+      <article class="glass glass-hover rounded-2xl p-7">
+        <div class="mb-5 flex h-11 w-11 items-center justify-center rounded-xl border border-champagne-500/30 bg-champagne-500/10 text-champagne-300">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="h-5 w-5"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a4 4 0 1 0-8 0M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/><path stroke-linecap="round" stroke-linejoin="round" d="M17 11l1.5 1.5L21 10"/></svg>
+        </div>
+        <h3 class="mb-2 text-base font-semibold text-zinc-100">Your keys never leave your device.</h3>
+        <p class="text-sm leading-relaxed text-zinc-400">Your Passkey and ES256 identity keys live only on your device. The platform can neither present nor forge a credential on your behalf.</p>
+      </article>
+    </section>
+
+    <!-- Invitation-code entry -->
+    <section id="enter" class="mx-auto max-w-xl px-6 pb-28 pt-6">
+      <div class="glass rounded-2xl p-8 sm:p-10">
+        <div class="mb-7 text-center">
+          <p class="text-xs uppercase tracking-[0.28em] text-champagne-400">Private Access</p>
+          <h2 class="mt-3 text-2xl font-semibold text-white">Activate Your Identity</h2>
+          <p class="mt-3 text-sm leading-relaxed text-zinc-400">Each invitation code is valid for a single enrollment. Your Passkey and identity keys are then generated locally on this device.</p>
+        </div>
+
+        <label for="invite_entry" class="mb-2 block text-xs font-medium tracking-wide text-zinc-400">Invitation Code</label>
+        <input id="invite_entry" type="text" autocomplete="off" spellcheck="false"
+               placeholder="e.g. INVITE-XXXX-XXXX"
+               class="field-input text-center uppercase">
+
+        <div id="entry_hint" class="mt-3 hidden text-center text-sm text-rose-300"></div>
+
+        <button id="enter_btn" type="button" class="metal-btn mt-6 w-full">
+          <span id="enter_label">Begin Enrollment</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-4 w-4"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6 6 6-6 6"/></svg>
+        </button>
+
+        <p class="mt-7 text-center text-xs text-zinc-500">
+          Already have an identity? Visit <a href="/verify" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Independent Verification</a>
+          <span class="mx-2 text-zinc-700">·</span>
+          or enter the <a href="/dashboard" class="text-champagne-400 underline decoration-champagne-500/40 underline-offset-4 transition-colors hover:text-champagne-300">Members' Lounge</a>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="relative z-10 border-t border-white/[0.07]">
+    <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-6 py-8 text-xs text-zinc-500 sm:flex-row">
+      <span class="tracking-[0.16em]">VETTED ROOM · VERIFICATION-BASED PRIVATE NETWORK</span>
+      <span>Privacy First · Verifiable Tiers · Invisible Assets</span>
+    </div>
+    <nav aria-label="Legal" class="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-6 gap-y-2 px-6 pb-8 text-xs text-zinc-500">
+      <a href="/about" class="transition-colors hover:text-champagne-300">About Us</a>
+      <a href="/privacy" class="transition-colors hover:text-champagne-300">Privacy Policy</a>
+      <a href="/terms" class="transition-colors hover:text-champagne-300">Terms of Service</a>
+      <a href="/refund" class="transition-colors hover:text-champagne-300">Refund Policy</a>
+      <a href="mailto:support@thevettedroom.com" class="transition-colors hover:text-champagne-300">support@thevettedroom.com</a>
+    </nav>
+  </footer>
+
+<script>
+(function () {
+  "use strict";
+  var input = document.getElementById("invite_entry");
+  var btn = document.getElementById("enter_btn");
+  var label = document.getElementById("enter_label");
+  var hint = document.getElementById("entry_hint");
+
+  function showHint(text) {
+    if (!text) { hint.className = "mt-3 hidden text-center text-sm text-rose-300"; hint.textContent = ""; return; }
+    hint.className = "mt-3 block text-center text-sm text-rose-300";
+    hint.textContent = text;
+  }
+
+  function enter() {
+    var code = input.value.trim();
+    if (!code) { showHint("Please enter your invitation code."); input.focus(); return; }
+    showHint("");
+    try { sessionStorage.setItem("vr_invite", code); } catch (_) {}
+    try {
+      label.textContent = "Entering…";
+      btn.insertAdjacentHTML("afterbegin", '<span class="spinner"></span>');
+      btn.disabled = true;
+    } catch (_) {}
+    location.href = "/register?invite=" + encodeURIComponent(code);
+  }
+
+  btn.addEventListener("click", enter);
+  input.addEventListener("keydown", function (e) { if (e.key === "Enter") enter(); });
+
+  // If the register page bounced back with an invitation code, prefill the field.
+  try {
+    var back = sessionStorage.getItem("vr_invite");
+    if (back && !input.value) input.value = back;
+  } catch (_) {}
+})();
+</script>
+</body>
+</html>

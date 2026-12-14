@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Vetted Room membership is $299/year. Verify a net-worth tier without revealing your assets.">
+<title>Vetted Room · Pricing</title>
+<script src="/static/vendor/vr-cookie-consent.js" defer></script>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 56px 20px 80px;
+    background: radial-gradient(900px 460px at 50% -10%, #1a1712 0%, #09090b 62%) no-repeat, #09090b;
+    color: #e4e4e7;
+    font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { width: 100%; max-width: 760px; margin: 0 auto; }
+  .eyebrow { font-size: 11px; letter-spacing: .26em; text-transform: uppercase; color: #d9b87f; }
+  h1 { margin: 12px 0 6px; font-size: 30px; font-weight: 600; letter-spacing: -.02em; color: #fff; }
+  h2 { margin: 0; font-size: 20px; font-weight: 600; color: #fff; }
+  p, li { color: #b8b8bf; font-size: 15px; }
+  a { color: #d9b87f; text-decoration: underline; text-underline-offset: 3px; }
+  .lede { color: #8b8b91; font-size: 14px; margin: 0 0 26px; }
+  .plan {
+    background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1);
+    border-radius: 16px; padding: 26px 28px; margin: 0 0 22px;
+  }
+  .plan-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; }
+  .sub { margin: 4px 0 0; color: #8b8b91; font-size: 13px; }
+  .price { color: #f3dfb4; font-size: 32px; font-weight: 600; letter-spacing: -.02em; white-space: nowrap; }
+  ul { margin: 18px 0 24px; padding-left: 20px; }
+  li + li { margin-top: 8px; }
+  .cta {
+    display: inline-block; padding: 11px 22px; border-radius: 10px;
+    background: #d9b87f; color: #14110c; font-size: 14px; font-weight: 600; text-decoration: none;
+  }
+  .fine { margin: 20px 0 0; font-size: 13px; color: #8b8b91; }
+  .ladder { margin-top: 18px; padding: 14px 16px; border-radius: 12px; border: 1px solid rgba(217,184,127,.28); background: rgba(217,184,127,.06); }
+  .ladder-head { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; letter-spacing: .04em; color: #e8d2a4; }
+  .track { height: 5px; margin: 10px 0 8px; border-radius: 99px; background: rgba(255,255,255,.1); overflow: hidden; }
+  .fill { height: 100%; width: 0%; border-radius: 99px; background: linear-gradient(90deg,#a67c3d,#e8d2a4 55%,#f0dcb0); transition: width .4s ease; }
+  .ladder-note { margin: 0; font-size: 11px; color: #8b8b91; }
+  .back { display: inline-block; margin-top: 26px; font-size: 13px; }
+  footer { margin-top: 48px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 22px; }
+  footer nav { display: flex; flex-wrap: wrap; gap: 10px 22px; font-size: 13px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="eyebrow">Vetted Room</div>
+  <h1>Pricing</h1>
+  <p class="lede">One annual membership. One price. No asset details required.</p>
+
+  <section class="plan">
+    <div class="plan-head">
+      <div>
+        <h2>Membership</h2>
+        <p class="sub">Annual membership · Cancel anytime · 14-day money-back guarantee</p>
+      </div>
+      <div class="price" id="currentPrice">$299/year</div>
+    </div>
+    <div class="ladder" id="foundingLadder">
+      <div class="ladder-head">
+        <span id="ladderTitle">Founding Member spots</span>
+        <span id="ladderCount">100 left</span>
+      </div>
+      <div class="track"><div class="fill" id="ladderFill"></div></div>
+      <p class="ladder-note" id="ladderNote">The first 100 paying members keep $299/year. The price becomes $999/year afterwards.</p>
+    </div>
+    <ul>
+      <li>A signed tier credential (A8 or A9) issued only after independent net-worth verification. Your balances, accounts, and transaction history are never uploaded.</li>
+      <li>A private member directory showing only tier and a short bio, never wealth rankings or account details.</li>
+      <li>Request-to-approve introductions, with no public messaging, follower counts, or social feed.</li>
+      <li>Third-party verification of your credential without an account, a login, or disclosing specific amounts.</li>
+    </ul>
+    <a class="cta" href="/register">Get started</a>
+    <p class="fine">Payments are processed by our payment provider. Payment alone does not issue a tier credential: A8/A9 credentials are issued only after verification.</p>
+  </section>
+
+  <a class="back" href="/">Back to home</a>
+
+  <footer>
+    <nav aria-label="Legal">
+      <a href="/about">About Us</a>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/terms">Terms of Service</a>
+      <a href="/refund">Refund Policy</a>
+      <a href="mailto:support@thevettedroom.com">support@thevettedroom.com</a>
+    </nav>
+  </footer>
+</main>
+<script>
+(function () {
+  // Static HTML keeps the founding price for crawlers / review. The live
+  // ladder state comes from an aggregate-only public endpoint; a failure
+  // leaves the founding copy untouched rather than showing a wrong price.
+  try {
+    fetch("/api/v1/pricing/status", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (s) {
+        if (!s || typeof s.founding_available !== "boolean") return;
+        var price = document.getElementById("currentPrice");
+        var count = document.getElementById("ladderCount");
+        var fill = document.getElementById("ladderFill");
+        var title = document.getElementById("ladderTitle");
+        var note = document.getElementById("ladderNote");
+        if (price && s.display_price) price.textContent = s.display_price;
+        if (s.founding_available) {
+          if (count) count.textContent = s.founding_spots_left + " of " + s.founding_limit + " left";
+          if (fill) fill.style.width = (100 * (s.founding_claimed || 0) / s.founding_limit) + "%";
+          if (title) title.textContent = "Founding Member spots";
+          if (note) note.textContent = "The first " + s.founding_limit + " paying members keep $299/year. The price becomes $999/year afterwards.";
+        } else {
+          if (count) count.textContent = "Founding tier complete";
+          if (fill) fill.style.width = "100%";
+          if (title) title.textContent = "Standard Membership";
+          if (note) note.textContent = "All " + s.founding_limit + " Founding Member spots are taken. Membership is $999/year.";
+        }
+      })
+      .catch(function () { /* keep the static founding copy */ });
+  } catch (e) { /* old browsers: static copy stays authoritative */ }
+})();
+</script>
+</body>
+</html>

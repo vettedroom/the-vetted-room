@@ -1,0 +1,21 @@
+.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.venv312/
+
+# .codebuddy/rules/ 是项目核心资产，必须提交到版本库；
+# 仅忽略本地运行时目录。
+.codebuddy/memory/
+.codebuddy/cache/
+
+# Local runtime artifacts / secrets
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.zip
+.env.*
+!.env.example
+.DS_Store
