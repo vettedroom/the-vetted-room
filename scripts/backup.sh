@@ -22,7 +22,7 @@
 #      0 ok · 1 configuration error · 2 dump failed · 3 verification failed
 #
 #  Restore (see DEPLOY_mobile_zk_backup_1208.md for the full runbook)
-#      pg_restore --clean --if-exists --no-owner -d "$PG_URL" db-YYYYmmdd-HHMMSS.dump
+#      /usr/lib/postgresql/15/bin/pg_restore --clean --if-exists --no-owner -d "$PG_URL" db-YYYYmmdd-HHMMSS.dump
 #      gunzip -c db-YYYYmmdd-HHMMSS.dump.gz > vettedroom.db
 # =============================================================================
 
@@ -35,6 +35,11 @@ RETENTION_DAYS="${VR_RETENTION_DAYS:-14}"
 ENV_KEEP="${VR_ENV_KEEP:-10}"
 LOG_FILE="${VR_LOG_FILE:-/var/log/vettedroom/backup.log}"
 RCLONE_REMOTE="${VR_RCLONE_REMOTE:-}"
+# PostgreSQL 15 client binaries (installed from PGDG postgresql-client-15).
+# Absolute paths matter: the distro default client on PATH may be an older
+# version and produce a dump that cannot be restored cleanly on PG 15.
+PG_DUMP_BIN="${VR_PG_DUMP_BIN:-/usr/lib/postgresql/15/bin/pg_dump}"
+PG_RESTORE_BIN="${VR_PG_RESTORE_BIN:-/usr/lib/postgresql/15/bin/pg_restore}"
 DRY_RUN=0
 
 for arg in "$@"; do
@@ -107,14 +112,14 @@ STATUS=0
 backup_postgres() {
   local out="$DUMP_PATH.dump"
   if (( DRY_RUN )); then
-    log "[dry-run] pg_dump --format=custom -Z 6 -> $out"
+    log "[dry-run] $PG_DUMP_BIN --format=custom -Z 6 -> $out"
     echo "$out"
     return 0
   fi
-  command -v pg_dump >/dev/null 2>&1 || die "pg_dump not installed (apt-get install -y postgresql-client)" 2
-  command -v pg_restore >/dev/null 2>&1 || die "pg_restore not installed (apt-get install -y postgresql-client)" 2
-  log "$(pg_dump --version)"
-  if ! pg_dump --no-owner --no-privileges --format=custom -Z 6 \
+  [[ -x "$PG_DUMP_BIN" ]] || die "pg_dump not found at $PG_DUMP_BIN (install postgresql-client-15)" 2
+  [[ -x "$PG_RESTORE_BIN" ]] || die "pg_restore not found at $PG_RESTORE_BIN (install postgresql-client-15)" 2
+  log "$("$PG_DUMP_BIN" --version)"
+  if ! "$PG_DUMP_BIN" --no-owner --no-privileges --format=custom -Z 6 \
         --file="$out" --dbname="$PG_URL" 2>>"$LOG_FILE"; then
     log "pg_dump failed"
     exit 2
@@ -122,7 +127,7 @@ backup_postgres() {
   [[ -s "$out" ]] || die "pg_dump produced an empty file" 2
 
   # A dump that cannot even be listed is corrupt. Cheap and catches truncation.
-  if ! pg_restore --list "$out" >/dev/null 2>>"$LOG_FILE"; then
+  if ! "$PG_RESTORE_BIN" --list "$out" >/dev/null 2>>"$LOG_FILE"; then
     log "pg_restore --list rejected the dump (corrupt or truncated)"
     exit 3
   fi

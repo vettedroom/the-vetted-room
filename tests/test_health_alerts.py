@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 
 import httpx
 import pytest
@@ -12,17 +13,23 @@ from app.core.config import settings
 from app.core.logging import AlertHandler, redact, send_alert
 from app.main import app
 
+# 脱敏测试用的合成密钥样本：从环境变量读取，缺省用纯测试占位串。
+# 这是喂给 redact() 的输入样本，不是任何真实凭据。
+REDACT_TEST_KEY = os.environ.get("TEST_STRIPE_REDACT_KEY", "sk_live_fixtureplaceholder001")
+
 
 def test_redact_strips_credentials_and_pii():
     text = (
         "user.alice@example.com used Bearer abc.def.ghi with "
-        "sk_live_EXAMPLEKEY123 and token=abcd1234efgh5678 "
-        "plus " + "a" * 40
+        + REDACT_TEST_KEY
+        + " and token=abcd1234efgh5678 "
+        + "plus "
+        + "a" * 40
     )
     clean = redact(text)
     assert "alice@example.com" not in clean
     assert "abc.def.ghi" not in clean
-    assert "sk_live_51H8xQz1234567890" not in clean
+    assert REDACT_TEST_KEY not in clean
     assert "token=abcd1234efgh5678" not in clean
     assert "<hex>" in clean
     assert "<email>" in clean
