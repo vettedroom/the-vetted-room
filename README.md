@@ -1,3 +1,30 @@
+# The Vetted Room
+
+Privacy-first access infrastructure for high-trust rooms.
+
+The Vetted Room lets users prove an asset tier (A8/A9) without exposing balances or PII, using Passkey (WebAuthn), zkTLS (Primus Labs), SD-JWT verifiable credentials, and a dynamic, replay-resistant Door Pass QR for gated access.
+
+- Website: https://thevettedroom.com
+- Product Hunt: https://www.producthunt.com/products/the-vetted-room
+- Demo A8 card is mock-issued for showcase. We do not claim real user asset verification yet.
+- Payment never grants a tier. A8/A9 credentials can only be issued by the verification callback (`tier_scope = net_worth`).
+- No custody, no asset management, no trade matching.
+
+---
+
+## 中文摘要
+
+面向高信任房间的隐私优先准入基础设施。
+
+The Vetted Room 让用户在不暴露余额和个人身份信息（PII）的前提下，证明自己达到某个资产层级（A8/A9）：使用 Passkey（WebAuthn）、zkTLS（Primus Labs）、SD-JWT 可验证凭证，以及防截图/防重放的动态 Door Pass 二维码完成门禁准入。
+
+- 官网：https://thevettedroom.com
+- Product Hunt：https://www.producthunt.com/products/the-vetted-room
+- 演示 A8 卡片为展示用模拟签发；目前不宣称已完成真实用户资产验证。
+- 付款永不授予层级。A8/A9 只能由验证回调签发（`tier_scope = net_worth`）。
+- 不做资金托管、不代客理财、不撮合交易。
+
+---
 # Vetted Room
 
 **A verification-gated private network for high-net-worth members — prove you qualify without ever revealing what you're worth.**
