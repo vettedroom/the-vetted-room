@@ -48,7 +48,7 @@
     <li>Account basics: email address and an optional display name and short bio.</li>
     <li>Authentication material: WebAuthn credential ID and public key, plus an ES256 public key used to bind your credentials. Private keys never leave your device.</li>
     <li>Verification result: the tier conclusion (A8 or A9), a proof reference, and a timestamp. We do not receive or store balances, account numbers, transaction history, or data-source details.</li>
-    <li>Billing records: transaction ID, status, price, and currency, handled by Paddle as Merchant of Record. We never see your card details.</li>
+    <li>Billing records: transaction ID, status, price, and currency, handled by Dodo Payments (primary) and Paddle (fallback) as Merchant of Record, depending on the checkout flow. We never see your card details.</li>
   </ul>
 
   <h2>How we use information</h2>
